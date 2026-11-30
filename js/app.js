@@ -63,8 +63,28 @@ const voiceFor = code => chooseVoice(speechSynthesis.getVoices().map(v => ({ nam
 let noVoiceSink = () => {}; // the patient screen shows "no voice for this language" through this
 // While Nabz speaks the mic is off. The patient taps "Bolna hai" to cut it short (see patientView).
 // If this device has no voice that can read the language, nothing is spoken (the default voice would garble it): the screen says so and the flow goes on.
+// Pre-recorded clips (voice/manifest.json, made once by tools/make_voices.py) for Nabz's fixed lines.
+// Key = 2-letter language + '|' + the exact line. Anything without a clip (the patient's own words, prescriptions) uses the device voice.
+let clips = null, clipAudio = null;
+const clipsReady = fetch('voice/manifest.json').then(r => (r.ok ? r.json() : {})).catch(() => ({})).then(m => { clips = m; });
+function stopSpeech() {
+  if (clipAudio) { const a = clipAudio; clipAudio = null; a.pause(); a.dispatchEvent(new Event('ended')); }
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+}
+function playClip(src) {
+  return new Promise(resolve => {
+    const a = new Audio(src); clipAudio = a; speaking = true;
+    const done = ok => { if (clipAudio === a) clipAudio = null; speaking = false; resolve(ok); };
+    a.addEventListener('ended', () => done(true), { once: true });
+    a.addEventListener('error', () => done(false), { once: true });
+    a.play().catch(() => done(false));
+  });
+}
 async function speak(text, lang, o) {
   o = o || {};
+  await clipsReady;
+  const clip = !o.pitch && clips && clips[(o.code || langCode(lang)).slice(0, 2) + '|' + String(text).trim()];
+  if (clip) { stopSpeech(); if (await playClip(clip)) return; }
   if (!('speechSynthesis' in window)) { await new Promise(r => setTimeout(r, 600)); return; }
   await voicesReady();
   const code = o.code || langCode(lang), v = voiceFor(code);
@@ -206,7 +226,7 @@ const patientOnly = location.hash === '#patient'; // the QR link shows ONLY the 
 const route = () => patientOnly ? 'patient' : (location.hash || '#doctor').slice(1);
 window.addEventListener('hashchange', () => start());
 function start() {
-  stopListening(); if ('speechSynthesis' in window) speechSynthesis.cancel();
+  stopListening(); stopSpeech();
   db = loadDb();
   const r = route();
   if (r === 'patient') patientView(); else if (r === 'nurse') nurseView(); else doctorView(r.startsWith('doctor:') ? r.slice(7) : 'queue');
@@ -238,7 +258,7 @@ function patientView() {
       inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
       body.push(h('div', { class: 'row typerow' }, inp, h('button', { class: 'primary', onclick: go }, T.send)));
     }
-    if (stepListens(st) && !(st.textbox || sttEngine() === 'typing')) body.push(h('button', { class: 'big primary speak-btn' + (speaking ? ' pulse' : ''), onclick: () => { skipSpeech = true; if ('speechSynthesis' in window) speechSynthesis.cancel(); push({ type: 'BARGE_IN' }); } }, '🎤 ' + T.speak));
+    if (stepListens(st) && !(st.textbox || sttEngine() === 'typing')) body.push(h('button', { class: 'big primary speak-btn' + (speaking ? ' pulse' : ''), onclick: () => { skipSpeech = true; stopSpeech(); push({ type: 'BARGE_IN' }); } }, '🎤 ' + T.speak));
     const done = step === 'done', post = done ? postVisit() : null;
     const tokenBoard = done && st.token ? h('div', { class: 'token-board' }, led(st.token, 'xl')) : null;
     mount(h('div', { class: 'patient step-' + step }, h('header', { class: 'phead' }, brand(), st.token && !done ? led(st.token, 'md') : null),
@@ -293,7 +313,7 @@ function patientView() {
     if (ev.type === 'UTTERANCE' || ev.type === 'TEXT_ENTERED') { el.live.textContent = ev.text || ''; }
     for (const f of r.effects) {
       if (f.type === 'speak') { if (f.kind === 'readback') { rbRows = f.rows; rbAsk = f.ask; } lastSay = f.kind === 'readback' ? f.header : f.text; render(); if (!skipSpeech) { setStatus('🔊'); render(); await speak(f.text, L()); render(); } }
-      else if (f.type === 'stop_speaking') { if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+      else if (f.type === 'stop_speaking') { stopSpeech(); }
       else if (f.type === 'show_textbox') render();
       else if (f.type === 'switch_engine') { if (f.from === 'wispr') stt.wisprFailures = Math.max(stt.wisprFailures, ERROR_POLICY.wisprMaxFailures); }
       else if (f.type === 'llm') {

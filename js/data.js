@@ -262,7 +262,7 @@ export const HI_SPOKEN = {
   kyun: 'क्यों', kyon: 'क्यों', laal: 'लाल', lagataar: 'लगातार', lagta: 'लगता', lagti: 'लगती', li: 'ली', liye: 'लिए', likha: 'लिखा', likhiye: 'लिखिए',
   maaf: 'माफ़', main: 'मैं', mein: 'में', mera: 'मेरा', mere: 'मेरे', meri: 'मेरी', minute: 'मिनट', mujhe: 'मुझे', mummy: 'मम्मी', na: 'न', naabhi: 'नाभि',
   nahi: 'नहीं', nahin: 'नहीं', ne: 'ने', note: 'नोट', number: 'नंबर', paas: 'पास', padhkar: 'पढ़कर', painkiller: 'पेनकिलर', papa: 'पापा', parcha: 'पर्चा',
-  parivaar: 'परिवार', pata: 'पता', patient: 'पेशेंट', pet: 'पेट', phir: 'फिर', phone: 'फ़ोन', phool: 'फूल', poochhiye: 'पूछिए', poochiye: 'पूछिए', potty: 'पॉटी',
+  parivaar: 'परिवार', pasina: 'पसीना', paseena: 'पसीना', aa: 'आ', pata: 'पता', patient: 'पेशेंट', pet: 'पेट', phir: 'फिर', phone: 'फ़ोन', phool: 'फूल', poochhiye: 'पूछिए', poochiye: 'पूछिए', potty: 'पॉटी',
   raat: 'रात', rahe: 'रहे', raha: 'रहा', rahi: 'रही', rakh: 'रख', rash: 'रैश', rehta: 'रहता', sa: 'सा', saans: 'साँस', sab: 'सब', safar: 'सफ़र', sahi: 'सही',
   sakta: 'सकता', sakti: 'सकती', sawal: 'सवाल', se: 'से', seene: 'सीने', shabdon: 'शब्दों', submit: 'सबमिट', sugar: 'शुगर', suniye: 'सुनिए', takleef: 'तकलीफ़',
   teen: 'तीन', tha: 'था', thand: 'ठंड', the: 'थे', thi: 'थी', thoda: 'थोड़ा', toh: 'तो', token: 'टोकन', ulti: 'उल्टी', unhe: 'उन्हें', unki: 'उनकी', unko: 'उनको',

@@ -32,6 +32,26 @@ There are no keys and no `.env` file needed. API keys are optional (see "Keys").
 - Without keys, Nabz falls back to browser speech (Web Speech), then to typing. Without an Anthropic key it uses keyword matching plus the doctor's question order.
 - `.env.example` is a placeholder only. Nothing reads it.
 
+## Voice
+
+- **Nabz's own fixed lines** are pre-recorded clips in `voice/`, played without any key at runtime:
+  - the prompts
+  - the doctor's questions, in both the patient and family-member forms
+  - "Aapka token N hai"
+- They cover Hindi, Marathi, Telugu, Bengali and English: 264 lines, about 4 MB.
+- **Voice credit:** the clips were generated once with [ElevenLabs](https://elevenlabs.io) (voice "Jessica", model `eleven_v3`) by `tools/make_voices.py`.
+- **Everything else** uses the device's own voice:
+  - the read-back of the patient's own words
+  - prescriptions
+  - AI-suggested questions
+- If the device has no voice for a language, Nabz says so on screen and the patient reads instead.
+  - Marathi falls back to a Hindi voice, since both use Devanagari.
+  - Hindi is sent to the voice in Devanagari, while the screen stays in Roman Hindi.
+- **To regenerate the clips:**
+  1. Put `ELEVENLABS_API_KEY=...` in a local `.env` file. It's ignored by git and Docker.
+  2. Run `python3 tools/make_voices.py --list` to pick a voice.
+  3. Run `python3 tools/make_voices.py --voice <id>`. Clips that already exist are skipped.
+
 ## Architecture
 
 ```
