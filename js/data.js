@@ -267,7 +267,7 @@ export const HI_SPOKEN = {
   sakta: 'सकता', sakti: 'सकती', sawal: 'सवाल', se: 'से', seene: 'सीने', shabdon: 'शब्दों', submit: 'सबमिट', sugar: 'शुगर', suniye: 'सुनिए', takleef: 'तकलीफ़',
   teen: 'तीन', tha: 'था', thand: 'ठंड', the: 'थे', thi: 'थी', thoda: 'थोड़ा', toh: 'तो', token: 'टोकन', ulti: 'उल्टी', unhe: 'उन्हें', unki: 'उनकी', unko: 'उनको',
   upar: 'ऊपर', utaarne: 'उतारने', utre: 'उतरे', wapas: 'वापस', ya: 'या', yahan: 'यहाँ', yeh: 'यह',
-  is: 'इस', device: 'डिवाइस', par: 'पर', awaaz: 'आवाज़', kripya: 'कृपया', screen: 'स्क्रीन', padhiye: 'पढ़िए', tarika: 'तरीका',
+  is: 'इस', device: 'डिवाइस', par: 'पर', awaaz: 'आवाज़', kripya: 'कृपया', screen: 'स्क्रीन', padhiye: 'पढ़िए', tarika: 'तरीका', ka: 'का',
   hindi: 'हिंदी', marathi: 'मराठी', telugu: 'तेलुगु', bengali: 'बंगाली', english: 'इंग्लिश',
 };
 

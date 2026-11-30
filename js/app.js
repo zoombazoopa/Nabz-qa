@@ -5,15 +5,18 @@ import {
   parseDoctorQuestion, addQuestionToBank, confirmQuestion, approveProposed, rejectProposed,
   buildDoctorQueue, buildSummary, markLineIncorrect, buildNurseAlerts, recordNurseAction,
   proposeMissedRedFlag, approveRedFlagProposal, addRedFlagPhrase, questionText, extractMedicines,
-  allocateToken, downsampleBuffer, encodeWav, bytesToBase64, buildWisprRequest, parseWisprResponse,
+  allocateToken, chooseVoice, downsampleBuffer, encodeWav, bytesToBase64, buildWisprRequest, parseWisprResponse,
 } from './core.js';
-import { LANGS, STR, RED_FLAG_SEEDS, BANK_SEED, DEMO_SCRIPTS } from './data.js';
+import { LANGS, STR, YNK, RED_FLAG_SEEDS, BANK_SEED, DEMO_SCRIPTS } from './data.js';
 
 // ------------------------------------------------------------------ storage
 const DBK = 'nabz.db.v1', SETK = 'nabz.settings.v1';
 const clone = o => JSON.parse(JSON.stringify(o));
 function loadDb() {
-  try { const d = JSON.parse(localStorage.getItem(DBK)); if (d && d.bank) return d; } catch (e) { /* fresh */ }
+  try { // banks saved before labels existed get the seed labels back (matched by id)
+    const d = JSON.parse(localStorage.getItem(DBK));
+    if (d && d.bank) { d.bank.forEach(q => { const sd = BANK_SEED.find(b => b.id === q.id); if (sd && !q.label) q.label = sd.label; }); return d; }
+  } catch (e) { /* fresh */ }
   return { patients: [], bank: clone(BANK_SEED), phrases: clone(RED_FLAG_SEEDS), nurseLog: [], rx: {}, proposals: [], tokenCounter: 0 };
 }
 let db = loadDb();
@@ -45,20 +48,31 @@ const mount = (...n) => { root.replaceChildren(...n); };
 // ------------------------------------------------------------------ speech output
 const langCode = l => (LANGS.find(x => x.code === l) || LANGS[4]).speech;
 let speaking = false;
-// Prefer Chrome's Google voice for the language (more natural than most OS voices), then any exact match, then any same-language voice.
-function pickVoice(code) {
-  const vs = speechSynthesis.getVoices(), norm = v => v.lang.replace('_', '-');
-  const same = vs.filter(v => norm(v) === code), near = vs.filter(v => norm(v).startsWith(code.slice(0, 2)));
-  return same.find(v => /google/i.test(v.name)) || near.find(v => /google/i.test(v.name)) || same[0] || near[0];
+// getVoices() is empty until the browser has loaded its voice list (it fires voiceschanged). Wait for it, at most 2 s, and only once.
+let voicesTimedOut = false;
+function voicesReady() {
+  if (!('speechSynthesis' in window) || voicesTimedOut || speechSynthesis.getVoices().length) return Promise.resolve();
+  return new Promise(res => {
+    const fin = ok => { speechSynthesis.removeEventListener('voiceschanged', onChange); clearTimeout(t); if (!ok) voicesTimedOut = true; res(); };
+    const onChange = () => { if (speechSynthesis.getVoices().length) fin(true); };
+    const t = setTimeout(() => fin(false), 2000);
+    speechSynthesis.addEventListener('voiceschanged', onChange);
+  });
 }
+const voiceFor = code => chooseVoice(speechSynthesis.getVoices().map(v => ({ name: v.name, lang: v.lang, v })), code);
+let noVoiceSink = () => {}; // the patient screen shows "no voice for this language" through this
 // While Nabz speaks the mic is off. The patient taps "Bolna hai" to cut it short (see patientView).
-function speak(text, lang, o) {
+// If this device has no voice that can read the language, nothing is spoken (the default voice would garble it): the screen says so and the flow goes on.
+async function speak(text, lang, o) {
   o = o || {};
+  if (!('speechSynthesis' in window)) { await new Promise(r => setTimeout(r, 600)); return; }
+  await voicesReady();
+  const code = o.code || langCode(lang), v = voiceFor(code);
+  if (!v) { noVoiceSink(code.slice(0, 2)); await new Promise(r => setTimeout(r, 600)); return; }
+  noVoiceSink(null);
   return new Promise(resolve => {
-    if (!('speechSynthesis' in window)) { setTimeout(resolve, 600); return; }
     speechSynthesis.cancel();
-    const code = o.code || langCode(lang);
-    const u = new SpeechSynthesisUtterance(spokenText(text, code.slice(0, 2))); u.lang = code; const v = pickVoice(code); if (v) u.voice = v;
+    const u = new SpeechSynthesisUtterance(spokenText(text, code.slice(0, 2))); u.voice = v.v; u.lang = v.lang;
     u.rate = 0.92; u.pitch = o.pitch || 1;
     speaking = true;
     const done = () => { speaking = false; resolve(); };
@@ -186,20 +200,21 @@ function start() {
 }
 
 // ================================================================== PATIENT VIEW (only this view is reachable from the QR link)
-const YNK = { hi: ['Haan', 'Nahi', 'Pata nahi'], mr: ['होय', 'नाही', 'माहित नाही'], te: ['అవును', 'లేదు', 'తెలియదు'], bn: ['হ্যাঁ', 'না', 'জানি না'], en: ['Yes', 'No', "Don't know"] };
 function patientView() {
   let st = initPatientState({ id: 'P-' + Math.random().toString(36).slice(2, 8) });
-  let lastSay = '', status = '', pendingEv = 0, chain = Promise.resolve(), listenSeq = 0, skipSpeech = false;
+  let lastSay = '', rbRows = null, rbAsk = '', noVoiceLang = null, status = '', pendingEv = 0, chain = Promise.resolve(), listenSeq = 0, skipSpeech = false;
   const L = () => st.lang || 'hi';
   const ctx = () => ({ bank: db.bank, phrases: db.phrases, allocToken: nextToken });
   const el = { live: h('div', { class: 'live' }), status: h('div', { class: 'status' }), pulse: pulseLine() };
   const syncPulse = () => el.pulse.classList.toggle('on', status.startsWith('🎤'));
   liveSink = t => { el.live.textContent = t; };
+  noVoiceSink = l => { if (l !== noVoiceLang) { noVoiceLang = l; render(); } };
 
   function render() {
     const T = STR[L()], step = st.step, body = [];
     if (step === 'language') body.push(h('div', { class: 'tiles' }, LANGS.map(l => h('button', { class: 'tile', lang: l.speech, onclick: () => { push({ type: 'LANG_CHOSEN', lang: l.code }); } }, h('span', { class: 'nat' }, l.native), l.code === 'en' ? null : h('span', { class: 'eng' }, l.name)))));
     if (step === 'who') { body.push(h('button', { class: 'big', onclick: () => push({ type: 'WHO_CHOSEN', who: 'self' }) }, T.whoSelf)); body.push(h('button', { class: 'big', onclick: () => push({ type: 'WHO_CHOSEN', who: 'family' }) }, T.whoFamily)); }
+    if (step === 'readback' && rbRows) body.push(h('div', { class: 'readback', lang: langCode(L()) }, h('dl', {}, rbRows.map(r => [h('dt', {}, r.label), h('dd', {}, r.skipped ? '\u2014' : r.line)])), h('p', { class: 'rb-ask' }, rbAsk)));
     if (step === 'questions' || step === 'readback') {
       const y = YNK[L()]; body.push(h('div', { class: 'row yn' }, y.map(t => h('button', { class: 'big', onclick: () => push({ type: 'TEXT_ENTERED', text: t }) }, t))));
     }
@@ -213,7 +228,7 @@ function patientView() {
     if (stepListens(st) && !(st.textbox || sttEngine() === 'typing')) body.push(h('button', { class: 'big primary speak-btn' + (speaking ? ' pulse' : ''), onclick: () => { skipSpeech = true; if ('speechSynthesis' in window) speechSynthesis.cancel(); push({ type: 'BARGE_IN' }); } }, '🎤 ' + T.speak));
     const post = (step === 'done') ? postVisit() : null;
     mount(h('div', { class: 'patient' }, h('div', { class: 'phead' }, h('strong', { class: 'wordmark' }, 'Nabz'), st.token ? h('span', { class: 'led' }, '#' + st.token) : null),
-      h('div', { class: 'nabz-say', lang: langCode(L()) }, lastSay || '...'), el.pulse, el.status, el.live, ...body, post, keyNotes()));
+      h('div', { class: 'nabz-say', lang: langCode(L()) }, lastSay || '...'), el.pulse, el.status, el.live, noVoiceLang ? h('div', { class: 'muted novoice' }, STR.en.noVoice, noVoiceLang === 'en' ? null : [h('br'), h('span', { lang: langCode(L()) }, T.noVoice)]) : null, ...body, post, keyNotes()));
     el.status.textContent = status; syncPulse();
   }
   function keyNotes() {
@@ -257,9 +272,10 @@ function patientView() {
   function push(ev) { stopListening(); listenSeq++; pendingEv++; chain = chain.then(() => handle(ev)).catch(console.error).then(() => { pendingEv--; if (!pendingEv) autoListen(); }); }
   async function handle(ev) {
     const r = patientReduce(st, ev, ctx()); st = r.state;
+    if (ev.type === 'LANG_CHOSEN') noVoiceLang = null;
     if (ev.type === 'UTTERANCE' || ev.type === 'TEXT_ENTERED') { el.live.textContent = ev.text || ''; }
     for (const f of r.effects) {
-      if (f.type === 'speak') { lastSay = f.text; render(); if (!skipSpeech) { setStatus('🔊'); render(); await speak(f.text, L()); render(); } }
+      if (f.type === 'speak') { if (f.kind === 'readback') { rbRows = f.rows; rbAsk = f.ask; } lastSay = f.kind === 'readback' ? f.header : f.text; render(); if (!skipSpeech) { setStatus('🔊'); render(); await speak(f.text, L()); render(); } }
       else if (f.type === 'stop_speaking') { if ('speechSynthesis' in window) speechSynthesis.cancel(); }
       else if (f.type === 'show_textbox') render();
       else if (f.type === 'switch_engine') { if (f.from === 'wispr') stt.wisprFailures = Math.max(stt.wisprFailures, ERROR_POLICY.wisprMaxFailures); }
@@ -320,8 +336,8 @@ function summaryCard(p, rerender) {
   return h('div', { class: 'card parcha' }, h('h2', {}, 'Token ' + s.token + ' summary'),
     s.complaints.length ? h('p', {}, h('strong', {}, 'Complaints: '), s.complaints.join('; ')) : null,
     s.lines.map(l => h('div', { class: 'q line ' + l.status + (l.badge ? ' needs' : '') + (l.incorrect ? ' incorrect' : '') },
-      h('span', { class: 'txt' }, h('strong', { class: 'qq' }, l.question), ' ', h('span', { class: 'st ' + l.status }, label[l.status] || l.status), l.quote ? h('span', { class: 'quote' }, ' "' + l.quote + '"') : '', ' ',
-        l.aiTag ? h('span', { class: 'badge ai' }, 'AI-suggested \u00b7 ' + l.aiTag) : null, ' ', l.badge ? h('span', { class: 'badge check' }, l.badge) : null, l.incorrect ? ' (marked incorrect)' : ''),
+      h('span', { class: 'txt' }, h('strong', { class: 'qq' }, l.question), ' ', h('span', { class: 'st ' + l.status }, label[l.status] || l.status), l.cleaned ? h('span', { class: 'cleaned' }, ' ' + l.cleaned) : '', ' ',
+        l.aiTag ? h('span', { class: 'badge ai' }, 'AI-suggested \u00b7 ' + l.aiTag) : null, ' ', l.badge ? h('span', { class: 'badge check' }, l.badge) : null, l.incorrect ? ' (marked incorrect)' : '', l.quote ? h('span', { class: 'quote' }, 'Patient said: "' + l.quote + '"') : null),
       h('button', { class: 'small', onclick: () => { const i = db.patients.findIndex(x => x.id === p.id); db.patients[i] = markLineIncorrect(db.patients[i], l.key); saveDb(); rerender(); } }, l.incorrect ? 'Undo' : 'Incorrect'))),
     (p.savedForDoctor || []).length ? h('p', {}, h('strong', {}, 'Patient asked the doctor: '), p.savedForDoctor.join(' | ')) : null);
 }
@@ -377,7 +393,18 @@ function tabSettings(rerender) {
     h('h3', {}, 'Wispr Flow speech-to-text'), stat(!!s.wisprKey, 'Wispr key not set: using browser speech', 'Wispr key set'), field('wisprKey', 'Wispr API key', '', 'password'),
     h('h3', {}, 'AI model (Claude)'), stat(!!s.llmKey, 'AI key not set: using keyword matching', 'AI key set'), field('llmKey', 'AI API key', '', 'password'), field('llmModel', 'Model', 'claude-haiku-4-5'),
     h('button', { class: 'primary', onclick: () => { const o = {}; Object.keys(f).forEach(k => { o[k] = f[k].value.trim(); }); setSettings(o); stt.wisprFailures = 0; stt.webSpeechFailures = 0; rerender(); } }, 'Save'), msg),
+  voicesCard(),
   h('div', { class: 'card' }, h('h3', {}, 'Data'), h('button', { class: 'danger', onclick: () => { if (confirm('Delete all Nabz data in this browser?')) { localStorage.removeItem(DBK); db = loadDb(); start(); } } }, 'Delete all data'))];
+}
+
+function voicesCard() {
+  const list = h('ul', { class: 'voices' }, h('li', { class: 'muted' }, 'Loading voices...'));
+  voicesReady().then(() => {
+    const vs = 'speechSynthesis' in window ? speechSynthesis.getVoices() : [];
+    list.replaceChildren(...LANGS.map(l => { const v = chooseVoice(vs.map(x => ({ name: x.name, lang: x.lang })), l.speech);
+      return h('li', {}, h('strong', {}, l.name + ': '), v ? v.name + ' (' + v.lang + ')' + (v.lang.slice(0, 2) !== l.code ? ' - uses a Hindi voice' : '') : 'none (screen only)'); }));
+  });
+  return h('div', { class: 'card' }, h('h3', {}, 'Voices on this device'), list);
 }
 
 // ================================================================== NURSE
@@ -409,7 +436,7 @@ function tabDemo(rerender) {
       const run = async ev => {
         const r = patientReduce(st, ev, ctx0()); st = r.state;
         for (const f of r.effects) {
-          if (f.type === 'speak') { line('nb', f.text); await speak(f.text, st.lang || 'hi'); }
+          if (f.type === 'speak') { if (f.kind === 'readback') { line('nb', f.header); f.rows.forEach(r => line('nb', '   ' + r.label + ' \u2192 ' + (r.skipped ? '\u2014' : r.line))); line('nb', f.ask); } else line('nb', f.text); await speak(f.text, st.lang || 'hi'); }
           if (f.type === 'save') { db.patients = db.patients.filter(p => p.id !== st.id).concat([clone(st)]); saveDb(); }
           if (f.type === 'llm') { const r2 = patientReduce(st, { type: 'LLM_RESULT', raw: JSON.stringify(sc.llm) }, ctx0()); st = r2.state; for (const g of r2.effects) if (g.type === 'speak') { line('nb', g.text); await speak(g.text, st.lang); } }
         }

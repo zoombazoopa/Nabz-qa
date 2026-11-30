@@ -62,7 +62,10 @@ p.badge{display:block;width:fit-content}
 .parcha .q{padding:.3em 0}
 .line .txt{display:grid;grid-template-columns:minmax(0,1.3fr) 6.5rem minmax(0,1.5fr);gap:.1em .8em;align-items:baseline;width:100%;font-size:.9375rem;line-height:1.35}
 .line .qq{font-weight:600;color:var(--graphite)}
-.line .quote{color:var(--ink);font-style:italic}
+.line .quote{color:var(--muted);font-style:italic;font-size:.8125rem;grid-column:1 / -1}
+.line .cleaned{font-weight:600;color:var(--ink)}
+.readback dl{margin:.2em 0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:.35em .8em}.readback dt{color:var(--muted)}.readback dd{margin:0;font-weight:600}.rb-ask{font-size:1.25rem;font-weight:600;margin:.4em 0}
+.novoice{font-size:.875rem;margin:.3em 0}.voices{margin:0;padding-left:1.2em}
 .line .badge{justify-self:start;grid-column:2 / -1}
 .st{white-space:nowrap}
 .st::before{content:"";display:inline-block;width:.7em;height:.7em;border-radius:50%;margin-right:.4em;vertical-align:-.05em;box-sizing:border-box}

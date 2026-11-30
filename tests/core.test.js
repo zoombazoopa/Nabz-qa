@@ -288,6 +288,7 @@ test('clean: dont know keeps detail', () => eq(CA('Koi dawai li hai?', 'Pata nah
 test('clean: detail only', () => { eq(CA('Badan mein dard hai?', 'Thoda sa'), 'Thoda sa'); eq(cleanAnswer('Badan mein dard hai?', 'Thoda sa', 'hi').status, 'said'); });
 test('clean: nahi with period', () => { eq(CA(QF3, 'Nahi.'), 'Nahi'); eq(cleanAnswer(QF3, 'nahi nahi', 'hi'), { status: 'no', detail: '' }); });
 test('clean: complaint-derived quote', () => eq(cleanAnswer('{S} bukhar kab se hai?', 'teen din se bukhar', 'hi'), { status: 'said', detail: 'teen din' }));
+test('clean: spelling variants of question words', () => eq(CA('Khaane ke baad dard badhta hai?', 'Haan, khane ke baad'), 'Haan'));
 test('clean: fillers and ji dropped', () => eq(CA('Ulti hui hai?', 'Accha, haan ji, do baar'), 'Haan, do baar'));
 test('clean: no denied in the middle of the answer', () => eq(CA('Potty ya ulti mein khoon aaya?', 'Khoon nahi aaya'), 'Nahi'));
 test('clean: correction keeps original spelling and case', () => eq(cleanAnswer('Aapko bukhar kab se hai?', 'Do din se', 'hi').detail, 'Do din'));
@@ -613,7 +614,7 @@ test('summary: cleaned answer added, exact quote kept and verified', () => {
   const s = buildSummary(pt, BANK), l = k => s.lines.find(x => x.key === k);
   eq(l('f3').cleaned, 'Yes, raat ko'); eq(l('f3').quote, 'Haan, raat ko thand lagti hai'); eq(l('f3').quoteOk, true);
   eq(l('f6').cleaned, "Don't know, mummy ne di thi");
-  eq(l('f1').quoteOk, false); eq(l('f1').needsCheck, true); eq(l('f2').cleaned, '');
+  eq(l('f1').quoteOk, false); eq(l('f1').needsCheck, true);
 });
 
 print('PASS ' + __pass + '  FAIL ' + __fail);

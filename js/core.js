@@ -563,7 +563,8 @@ export function questionLabel(q, lang, who) {
 const KEEP_YES = ['ho', 'sahi', 'सही']; // too ambiguous mid-sentence to drop
 export function cleanAnswer(question, answerText, lang) {
   const qtext = typeof question === 'string' ? question : questionText(question, lang || 'hi', 'self');
-  const qset = new Set(words(qtext.replace(/\{S\}/g, ' ')));
+  const sk = n => n.replace(/(.)\1+/g, '$1'); // khaane = khane: spelling varies in Roman Hindi
+  const qset = new Set(words(qtext.replace(/\{S\}/g, ' ')).map(sk));
   const toks = (String(answerText == null ? '' : answerText).normalize('NFC').match(/[\p{L}\p{M}\p{N}'’]+(?:\.\p{N}+)?/gu) || [])
     .map(w => ({ w, n: w.toLowerCase().replace(/['’]/g, '') }));
   let cur = toks.filter((t, i) => i === 0 || t.n !== toks[i - 1].n); // immediate repeats
@@ -584,7 +585,7 @@ export function cleanAnswer(question, answerText, lang) {
     if (fill(t.n) || (yes(t.n) && KEEP_YES.indexOf(t.n) < 0)) return;
     if (no(t.n) && leading) return;
     leading = false;
-    if (!qset.has(t.n)) kept.push(t);
+    if (!qset.has(sk(t.n))) kept.push(t);
   });
   if (status === 'said' && kept.length && kept.every(t => no(t.n))) return { status: 'no', detail: '' };
   return { status, detail: kept.map(t => t.w).join(' ') };
