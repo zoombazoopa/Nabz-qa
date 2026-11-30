@@ -917,5 +917,7 @@ test('v2: demo stomach patient is 41-60 M, others scripted', () => {
   DEMO_SCRIPTS.forEach(sc => { const rr = playDemo(sc, true, { tokenCounter: 0 }); eq(rr.st.submitted, true); });
 });
 
+test('cleanAnswer keeps the words when the answer only echoes the question', () => eq(answerLine(cleanAnswer(BANK_SEED.find(q => q.id === 'f2'), 'kabhi aata hai kabhi jaata hai', 'hi'), 'hi'), 'kabhi aata hai kabhi jaata hai'));
+
 print('PASS ' + __pass + '  FAIL ' + __fail);
 if (__fail) throw new Error('tests failed');

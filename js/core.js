@@ -645,7 +645,7 @@ export function cleanAnswer(question, answerText, lang) {
     if (lead && yes(lead.n) && KEEP_YES.indexOf(lead.n) < 0) status = 'yes'; else if (lead && no(lead.n)) status = 'no';
     else { const last = cur.slice().reverse().find(t => !fill(t.n) || yes(t.n)); if (last && yes(last.n) && KEEP_YES.indexOf(last.n) < 0) status = 'yes'; }
   }
-  let leading = true; const kept = [];
+  let leading = true; let kept = [];
   cur.forEach(t => {
     if (fill(t.n) || (yes(t.n) && KEEP_YES.indexOf(t.n) < 0)) return;
     if (no(t.n) && leading) return;
@@ -653,8 +653,10 @@ export function cleanAnswer(question, answerText, lang) {
     kept.push(t);
   });
   // Drop words echoed from the question only at the edges ("raat ko thand lagti hai" -> "raat ko"), never inside ("Brufen li thi").
+  const whole = kept.slice();
   while (kept.length && qset.has(sk(kept[0].n))) kept.shift();
   while (kept.length && qset.has(sk(kept[kept.length - 1].n))) kept.pop();
+  if (!kept.length && status === 'said') kept = whole; // the answer is the question's own words (e.g. picking "kabhi aata kabhi jaata"): keep them
   if (status === 'said' && kept.length && kept.every(t => no(t.n))) return { status: 'no', detail: '' };
   return { status, detail: kept.map(t => t.w).join(' ') };
 }
