@@ -1,7 +1,7 @@
 // Pure logic for Nabz. Imports only from data.js. No DOM, no network, no storage.
 import { HI_SPOKEN,
   LANGS, RED_FLAG_SEEDS, NEGATORS, UNSURE_MARKERS, CLAUSE_WORDS, FILLER_WORDS, STR, LANG_MARKERS, SCRIPT_LANG,
-  YES_WORDS, NO_WORDS, DONT_KNOW, NOT_UNDERSTOOD, DIAGNOSIS_REQUESTS, WHY_WORDS, HOW_WORDS, KNOWN_MEDICINES, FILLER_ANSWER, YNK, AGE_BANDS, SEX_OPTIONS,
+  YES_WORDS, NO_WORDS, DONT_KNOW, CHOICE_SYNONYMS, NUMBER_WORDS, EN_UNITS, EN_TENS, AGE_YOUNG_WORDS, AGE_OLD_WORDS, SKIP_PHRASES, NOISE_WORDS, NEUTRAL_WORDS, WRONG_WORDS, NOT_UNDERSTOOD, DIAGNOSIS_REQUESTS, WHY_WORDS, HOW_WORDS, KNOWN_MEDICINES, FILLER_ANSWER, YNK, AGE_BANDS, SEX_OPTIONS,
 } from './data.js';
 
 // =====================================================================
@@ -183,22 +183,49 @@ export function releasedPrescription(rx, token) {
 export function progressOf(st) { return st && st.step === 'questions' && st.plan.length ? { current: Math.min(st.idx + 1, st.plan.length), total: st.plan.length } : null; }
 
 // ---- Optional age band and sex ----
-const SKIP_WORDS = ['skip', 'chhodiye', 'chhodo', 'chhod', 'chodo', 'pass', 'वगळा', 'छोड़िए', 'छोड़ो', 'వదిలేయండి', 'এড়িয়ে'];
-export function parseAgeBand(text) {
-  const t = words(text);
-  if (t.some(w => SKIP_WORDS.indexOf(w) >= 0) || hasPhrase(text, DONT_KNOW)) return null;
-  const m = digitsToAscii(text).match(/\d+/);
-  if (!m) return undefined;
-  const n = Number(m[0]);
-  if (n > 120) return undefined;
-  return n < 5 ? 'u5' : n <= 17 ? 'a5_17' : n <= 40 ? 'a18_40' : n <= 60 ? 'a41_60' : 'a60p';
+const SKIP_WORDS = ['skip', 'skipp', 'chhodna', 'chhorna', 'chhodiye', 'chhodo', 'chhod', 'chodo', 'pass', 'वगळा', 'छोड़िए', 'छोड़ो', 'వదిలేయండి', 'এড়িয়ে'];
+const UP_WORDS = ['upar', 'ऊपर', 'plus', 'above', 'over', 'zyada', 'jyada', 'adhik', 'se', 'zyaada'];
+const DOWN_WORDS = ['kam', 'neeche', 'niche', 'below', 'under', 'less'];
+const SMALL_UNITS = ['mahine', 'mahina', 'month', 'months', 'hafte', 'hafta', 'week', 'weeks', 'din', 'days', 'day', 'महीने', 'महिने'];
+// First spoken number in the utterance: digits, Hindi/Hinglish words (Roman + Devanagari), English words. Returns { n, i } or null.
+function spokenNumber(tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const w = tokens[i];
+    if (/^\d+$/.test(w)) return { n: Number(w), i };
+    if (EN_TENS[w] != null) { const u = EN_UNITS[tokens[i + 1]]; return { n: EN_TENS[w] + (u && u < 10 ? u : 0), i }; }
+    if (EN_UNITS[w] != null) return { n: EN_UNITS[w], i };
+    if (NUMBER_WORDS[w] != null) {
+      if ((w === 'saath' || w === 'sath' || w === 'साठ') && !(tokens.length === 1 || ['saal', 'sal', 'varsh', 'year', 'years', 'se', 'ka', 'ki', 'ke', 'साल'].indexOf(tokens[i + 1]) >= 0 || UP_WORDS.indexOf(tokens[i + 1]) >= 0)) continue; // "mere saath" = "with me"
+      return { n: NUMBER_WORDS[w], i };
+    }
+  }
+  return null;
 }
-const SEX_WORDS = { M: ['m', 'male', 'man', 'boy', 'purush', 'mard', 'aadmi', 'ladka', 'पुरुष', 'పురుషుడు', 'পুরুষ'],
-  F: ['f', 'female', 'woman', 'girl', 'mahila', 'aurat', 'stri', 'ladki', 'स्त्री', 'महिला', 'స్త్రీ', 'মহিলা', 'মেয়ে'],
-  O: ['other', 'anya', 'itar', 'इतर', 'अन्य', 'ఇతర', 'অন্য'] };
+const bandOf = n => n < 5 ? 'u5' : n <= 17 ? 'a5_17' : n <= 40 ? 'a18_40' : n <= 60 ? 'a41_60' : 'a60p';
+// null = skipped on purpose, undefined = could not be understood.
+export function parseAgeBand(text) {
+  const t = words(digitsToAscii(text));
+  if (t.some(w => SKIP_WORDS.indexOf(w) >= 0) || hasPhrase(text, DONT_KNOW) || hasPhrase(text, SKIP_PHRASES)) return null;
+  const num = spokenNumber(t);
+  if (num) {
+    let n = num.n;
+    if (n > 120) return undefined;
+    const rest = t.slice(num.i + 1), plus = /\d\s*\+/.test(digitsToAscii(text));
+    if (rest.some(w => SMALL_UNITS.indexOf(w) >= 0) && !rest.some(w => ['saal', 'sal', 'year', 'years', 'varsh', 'साल'].indexOf(w) >= 0)) return 'u5'; // "6 mahine"
+    if (plus || rest.some(w => UP_WORDS.indexOf(w) >= 0 && (w !== 'se' || rest.some(x => ['upar', 'ऊपर', 'zyada', 'jyada', 'adhik', 'zyaada'].indexOf(x) >= 0)))) n += 1;
+    else if (rest.some(w => DOWN_WORDS.indexOf(w) >= 0)) n -= 1;
+    return bandOf(n);
+  }
+  if (t.some(w => AGE_OLD_WORDS.indexOf(w) >= 0)) return 'a60p';
+  if (t.some(w => AGE_YOUNG_WORDS.indexOf(w) >= 0)) return 'u5';
+  return undefined;
+}
+const SEX_WORDS = { M: ['m', 'male', 'man', 'gents', 'gent', 'gentleman', 'boy', 'purush', 'mard', 'aadmi', 'admi', 'ladka', 'bhai', 'bete', 'beta', 'पुरुष', 'आदमी', 'मर्द', 'लड़का', 'भाई', 'पुरुष', 'పురుషుడు', 'পুরুষ'],
+  F: ['f', 'female', 'woman', 'ladies', 'lady', 'girl', 'mahila', 'aurat', 'stri', 'stree', 'ladki', 'behen', 'behan', 'beti', 'didi', 'bahan', 'औरत', 'लड़की', 'बहन', 'स्त्री', 'महिला', 'స్త్రీ', 'মহিলা', 'মেয়ে'],
+  O: ['other', 'anya', 'transgender', 'itar', 'इतर', 'अन्य', 'ఇతర', 'অন্য'] };
 export function parseSex(text) {
   const t = words(text);
-  if (t.some(w => SKIP_WORDS.indexOf(w) >= 0)) return null;
+  if (t.some(w => SKIP_WORDS.indexOf(w) >= 0) || hasPhrase(text, SKIP_PHRASES) || hasPhrase(text, DONT_KNOW)) return null;
   const hit = Object.keys(SEX_WORDS).find(k => t.some(w => SEX_WORDS[k].indexOf(w) >= 0));
   return hit || undefined;
 }
@@ -674,13 +701,43 @@ export function interpretAnswer(text) {
   if (t.length <= 2 && t.length > 0 && NO_WORDS.indexOf(t[0]) >= 0) return { kind: 'denied' };
   return { kind: 'said' };
 }
+// ---- Natural-speech helpers: a noise-only utterance is not an answer; a choice is matched by synonyms, never by the button's exact words. ----
+export function isNoiseOnly(text) { const t = words(text); return t.length > 0 && t.every(w => NOISE_WORDS.indexOf(w) >= 0); }
+// Which option of a choice question did the patient name? Returns the option id or null (then the words are still accepted as said).
+export function matchChoice(question, text) {
+  const opts = (question && question.options) || [];
+  if (!opts.length) return null;
+  const t = words(text), syn = (CHOICE_SYNONYMS[question.id] || {});
+  const score = o => {
+    const own = (syn[o.id] || []).concat(Object.keys(o.label || {}).map(k => o.label[k]).filter(Boolean));
+    let best = 0;
+    own.forEach(p => { const ph = words(p).join(' '); if (ph && phraseIn(t, ph) >= 0) best = Math.max(best, ph.split(' ').length + ph.length / 100); });
+    return best;
+  };
+  const sc = opts.map(o => ({ id: o.id, s: score(o) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s);
+  return sc.length && (sc.length === 1 || sc[0].s > sc[1].s) ? sc[0].id : null;
+}
+const YES_EXTRA = ['sab', 'sabhi', 'correct', 'right', 'perfect', 'done', 'sure', 'pakka', 'ekdum', 'bhej', 'bhejo', 'submit', 'kar', 'karo', 'kijiye', 'dijiye', 'send', 'सब'];
+const NO_EXTRA = ['na', 'mat', 'dont', 'galat', 'ghalat', 'wrong', 'incorrect', 'gadbad'];
+// 'yes' | 'no' | null for a natural reply ("haan theek hai", "sab sahi", "nahi galat hai"). Any negation wins.
+export function yesNoIntent(text, extraYes, extraNo) {
+  const t = words(text);
+  if (t.some(w => NO_WORDS.indexOf(w) >= 0 || NO_EXTRA.indexOf(w) >= 0 || (extraNo || []).indexOf(w) >= 0)) return 'no';
+  if (t.some(w => YES_WORDS.indexOf(w) >= 0 || YES_EXTRA.indexOf(w) >= 0 || (extraYes || []).indexOf(w) >= 0)) return 'yes';
+  return null;
+}
 export function interpretReadbackReply(text) {
   const t = words(text);
   if (!t.length) return { kind: 'unclear' };
-  if (t.every(w => YES_WORDS.indexOf(w) >= 0) || (YES_WORDS.indexOf(t[0]) >= 0 && t.length <= 3)) return { kind: 'confirm' };
+  const neutral = w => NEUTRAL_WORDS.indexOf(w) >= 0, yes = w => YES_WORDS.indexOf(w) >= 0 || YES_EXTRA.indexOf(w) >= 0, wrong = w => WRONG_WORDS.indexOf(w) >= 0;
+  if (t.some(wrong) && t.length <= 6) return { kind: 'deny' }; // "galat hai", "nahi galat hai"
+  if (t.every(w => yes(w) || neutral(w)) && t.some(yes)) return { kind: 'confirm' }; // "haan theek hai", "sab sahi", "bilkul"
+  if (YES_WORDS.indexOf(t[0]) >= 0 && t.length <= 3 && !t.some(w => NO_WORDS.indexOf(w) >= 0)) return { kind: 'confirm' };
+  if (yes(t[0]) && t.length <= 4 && t.slice(1).some(w => NO_WORDS.indexOf(w) >= 0) && t.slice(1).every(w => NO_WORDS.indexOf(w) >= 0 || neutral(w))) return { kind: 'deny' }; // "theek nahi hai"
   if (NO_WORDS.indexOf(t[0]) >= 0) {
     const rest = String(text).replace(/^\s*[\p{L}\p{M}]+[\s,.;:!\-।]*/u, '').trim();
-    return rest ? { kind: 'correct', replacement: rest } : { kind: 'unclear' };
+    if (!rest || words(rest).every(w => neutral(w) || yes(w) || NO_WORDS.indexOf(w) >= 0)) return { kind: 'deny' }; // "nahi", "nahi theek hai"
+    return { kind: 'correct', replacement: rest };
   }
   return { kind: 'unclear' };
 }
@@ -753,12 +810,13 @@ const SELF_WORDS = ['patient', 'main', 'mai', 'mein', 'khud', 'myself', 'self', 
 export function initPatientState(o) {
   return { id: o.id, token: null, step: 'language', lang: null, who: null, transcript: [], complaintText: [], complaints: [], answers: {}, plan: [], idx: 0,
     failCount: 0, noAnswerCount: 0, textbox: false, flags: [], pending: null, langDismissed: false, savedForDoctor: [], submitted: false, incorrect: {}, readbackEntries: [],
-    age: null, sex: null, submittedAt: null, reaskKey: null, phase: 'idle' };
+    age: null, sex: null, submittedAt: null, reaskKey: null, phase: 'idle', optFails: 0, waitTap: false };
 }
 export function stepListens(st) { return ['language', 'who', 'age', 'sex', 'complaint', 'questions', 'readback', 'pickrow', 'reask', 'submit', 'confirm_delete'].indexOf(st.step) >= 0; }
 const TILE_STEPS = ['language', 'who', 'age', 'sex']; // answered by tapping a tile: a text box is never offered here
 const say = (st, key, vars) => fmt((STR[st.lang || 'hi'] || STR.hi)[key], vars);
 const sp = (text, extra) => ({ type: 'speak', text, ...(extra || {}) });
+const note = (text, kind) => sp(text, { kind, note: true }); // a transient line: shown under the current question, never in place of it
 function complaintPrompt(st) { return say(st, st.who === 'family' ? 'complaintFamily' : 'complaintSelf'); }
 function askQ(st, fx, q, simpler, extra) {
   if (simpler) fx.push(sp(simplerQuestion(q, st.lang, st.who), { kind: 'question', qid: q.id, simpler: true, ...(extra || {}) }));
@@ -766,8 +824,8 @@ function askQ(st, fx, q, simpler, extra) {
 }
 function askCurrent(st, fx, simpler) { askQ(st, fx, st.plan[st.idx], simpler, { progress: { current: st.idx + 1, total: st.plan.length } }); }
 const findQuestion = (st, bank, key) => st.plan.find(p => p.id === key) || (bank || []).find(q => q.id === key);
-function toAge(st, fx) { st.step = 'age'; fx.push(sp(say(st, 'agePrompt'), { kind: 'age' })); }
-function toSex(st, fx) { st.step = 'sex'; fx.push(sp(say(st, 'sexPrompt'), { kind: 'sex' })); }
+function toAge(st, fx) { st.step = 'age'; st.optFails = 0; st.waitTap = false; fx.push(sp(say(st, 'agePrompt'), { kind: 'age' })); }
+function toSex(st, fx) { st.step = 'sex'; st.optFails = 0; st.waitTap = false; fx.push(sp(say(st, 'sexPrompt'), { kind: 'sex' })); }
 function toComplaint(st, fx) { st.step = 'complaint'; fx.push(sp(complaintPrompt(st), { kind: 'complaint' })); }
 function readbackEntries(st, bank) {
   const e = [], who = st.who, lang = st.lang;
@@ -804,15 +862,22 @@ function nextQuestion(st, fx, ctx) {
   st.idx++; st.noAnswerCount = 0; st.textbox = false;
   if (st.idx >= st.plan.length) toReadback(st, fx, ctx); else askCurrent(st, fx);
 }
+// Age and sex are optional and never time out: one hint, then silence until a tap ("Bolna hai" listens again).
+function optMiss(st, fx) {
+  st.optFails++;
+  if (st.optFails === 1) fx.push(note(say(st, st.step === 'age' ? 'ageHint' : 'sexHint'), 'hint'));
+  else st.waitTap = true;
+}
 function failTry(st, fx) {
+  if (st.step === 'age' || st.step === 'sex') { optMiss(st, fx); return; }
   st.failCount++;
   if (TILE_STEPS.indexOf(st.step) >= 0) { // tiles are on screen: just ask again, never a text box
-    if (st.step === 'language') fx.push(sp(STR.hi.langPrompt, { kind: 'language' })); else fx.push(sp(say(st, 'retry'), { kind: 'retry' }));
+    if (st.step === 'language') fx.push(sp(STR.hi.langPrompt, { kind: 'language' })); else fx.push(note(say(st, 'retry'), 'retry'));
     return;
   }
   const r = nextAfterFailedTry(st.failCount);
-  if (r.action === 'show_textbox') { st.textbox = true; fx.push({ type: 'show_textbox' }); fx.push(sp(say(st, 'retry2'), { kind: 'retry2' })); } // 2nd failure: different line, points at the buttons
-  else fx.push(sp(say(st, 'retry'), { kind: 'retry' }));
+  if (r.action === 'show_textbox') { st.textbox = true; fx.push({ type: 'show_textbox' }); fx.push(note(say(st, 'retry2'), 'retry2')); } // 2nd failure: different line, points at the buttons
+  else fx.push(note(say(st, 'retry'), 'retry'));
 }
 function backToReadback(st, fx, ctx) { st.step = 'readback'; st.reaskKey = null; st.readbackEntries = readbackEntries(st, ctx.bank); fx.push(readbackFx(st)); }
 function confirmDelete(st, fx) { st.step = 'confirm_delete'; fx.push(sp(say(st, 'eraseConfirm'), { kind: 'eraseConfirm' })); }
@@ -845,17 +910,17 @@ function handleContent(st, fx, text, ctx) {
   }
   if (st.step === 'age') {
     const b = parseAgeBand(text);
-    if (b === undefined) fx.push(sp(say(st, 'agePrompt'), { kind: 'age' })); else { st.age = b; toSex(st, fx); }
+    if (b === undefined) optMiss(st, fx); else { st.age = b; toSex(st, fx); }
     return;
   }
   if (st.step === 'sex') {
     const x = parseSex(text);
-    if (x === undefined) fx.push(sp(say(st, 'sexPrompt'), { kind: 'sex' })); else { st.sex = x; toComplaint(st, fx); }
+    if (x === undefined) optMiss(st, fx); else { st.sex = x; toComplaint(st, fx); }
     return;
   }
   if (st.step === 'complaint') {
     if (it.kind === 'not_understood') { fx.push(sp(say(st, 'simplerLead') + ' ' + complaintPrompt(st), { kind: 'complaint', simpler: true })); return; }
-    if (it.kind === 'diagnosis_request') { st.savedForDoctor.push(text); fx.push(sp(say(st, 'deflect'), { kind: 'deflect' })); fx.push(sp(complaintPrompt(st), { kind: 'complaint' })); return; }
+    if (it.kind === 'diagnosis_request') { st.savedForDoctor.push(text); fx.push(note(say(st, 'deflect'), 'deflect')); fx.push(sp(complaintPrompt(st), { kind: 'complaint' })); return; }
     st.complaintText.push(text); st.step = 'thinking';
     fx.push({ type: 'llm', request: buildLlmRequest({ patientId: st.id, transcript: st.transcript.map(t => t.text).join('\n'), bank: ctx.bank, lang: st.lang }) });
     return;
@@ -863,14 +928,15 @@ function handleContent(st, fx, text, ctx) {
   if (st.step === 'questions') {
     const q = st.plan[st.idx];
     if (it.kind === 'not_understood') { askCurrent(st, fx, true); return; }
-    if (it.kind === 'diagnosis_request') { st.savedForDoctor.push(text); fx.push(sp(say(st, 'deflect'), { kind: 'deflect' })); askCurrent(st, fx); return; }
+    if (it.kind === 'diagnosis_request') { st.savedForDoctor.push(text); fx.push(note(say(st, 'deflect'), 'deflect')); askCurrent(st, fx); return; }
     const status = it.kind === 'dont_know' ? 'dont_know' : it.kind === 'denied' ? 'denied' : 'said';
-    st.answers[q.id] = { status, text, quote: text, quoteOk: true, tag: q.tag, source: 'ask' };
+    const choice = questionKind(q) === 'choice' ? matchChoice(q, text) : null; // no match is fine: the words are kept as said
+    st.answers[q.id] = { status, text, quote: text, quoteOk: true, tag: q.tag, source: 'ask', ...(choice ? { choice } : {}) };
     nextQuestion(st, fx, ctx); return;
   }
   if (st.step === 'reask') { // one row is being asked again after "Badlo" + a tap
     if (it.kind === 'not_understood' && st.reaskKey !== 'complaint') { askQ(st, fx, findQuestion(st, ctx.bank, st.reaskKey), true, { reask: true }); return; }
-    if (it.kind === 'diagnosis_request') { st.savedForDoctor.push(text); fx.push(sp(say(st, 'deflect'), { kind: 'deflect' })); backToReadback(st, fx, ctx); return; }
+    if (it.kind === 'diagnosis_request') { st.savedForDoctor.push(text); fx.push(note(say(st, 'deflect'), 'deflect')); backToReadback(st, fx, ctx); return; }
     if (st.reaskKey === 'complaint') st.complaintText[0] = text;
     else {
       const q = findQuestion(st, ctx.bank, st.reaskKey);
@@ -881,6 +947,7 @@ function handleContent(st, fx, text, ctx) {
   if (st.step === 'readback' || st.step === 'pickrow') {
     const r = interpretReadbackReply(text);
     if (r.kind === 'confirm') { toSubmit(st, fx); return; }
+    if (r.kind === 'deny' && st.step === 'readback') { st.step = 'pickrow'; fx.push(sp(say(st, 'pickRow'), { kind: 'pickrow', rows: readbackRows(st.readbackEntries, st.lang) })); return; }
     if (r.kind === 'correct') {
       const target = pickCorrectionTarget(st.readbackEntries, r.replacement);
       if (target) {
@@ -893,20 +960,16 @@ function handleContent(st, fx, text, ctx) {
     return;
   }
   if (st.step === 'submit') {
-    const t = words(text);
-    const no = t.some(w => NO_WORDS.indexOf(w) >= 0 || ['na', 'mat', 'dont', 'delete'].indexOf(w) >= 0);
-    const yes = t.some(w => YES_WORDS.indexOf(w) >= 0 || w === 'submit' || w === 'bhejo');
-    if (no) return confirmDelete(st, fx); // a spoken "nahi" never deletes by itself
-    if (yes) return finish(st, fx, 'SUBMIT', ctx);
+    const v = yesNoIntent(text, ['bhejo'], ['delete']);
+    if (v === 'no') return confirmDelete(st, fx); // a spoken "nahi" never deletes by itself
+    if (v === 'yes') return finish(st, fx, 'SUBMIT', ctx);
     fx.push(sp(say(st, 'submitPrompt'), { kind: 'submit' }));
     return;
   }
   if (st.step === 'confirm_delete') {
-    const t = words(text);
-    const no = t.some(w => NO_WORDS.indexOf(w) >= 0 || ['na', 'mat', 'dont'].indexOf(w) >= 0);
-    const yes = t.some(w => YES_WORDS.indexOf(w) >= 0 || ['delete', 'mita', 'mitao'].indexOf(w) >= 0);
-    if (no) return toSubmit(st, fx);
-    if (yes) return finish(st, fx, 'DISCARD', ctx);
+    const v = yesNoIntent(text, ['delete', 'mita', 'mitao', 'mita do'], []);
+    if (v === 'no') return toSubmit(st, fx);
+    if (v === 'yes') return finish(st, fx, 'DISCARD', ctx);
     fx.push(sp(say(st, 'eraseConfirm'), { kind: 'eraseConfirm' }));
   }
 }
@@ -952,20 +1015,19 @@ export function patientReduce(state, ev, ctx) {
       break;
     }
     case 'RESTART': { const keep = st.demo; Object.assign(st, initPatientState({ id: st.id }), keep ? { demo: true } : {}); fx.push(sp(STR.hi.langPrompt, { kind: 'language' })); break; }
-    case 'BARGE_IN': fx.push({ type: 'stop_speaking' }); fx.push({ type: 'listen' }); break;
+    case 'BARGE_IN': st.waitTap = false; fx.push({ type: 'stop_speaking' }); fx.push({ type: 'listen' }); break;
     case 'STT_FAILED': fx.push({ type: 'switch_engine', from: ev.engine }); break;
     case 'TIMEOUT': {
       if (st.step === 'questions') {
         const r = handleNoAnswer(st.noAnswerCount);
         if (r.action === 'reask') { // 1st silence: a different line that points at the buttons, then the question again
           st.noAnswerCount++; st.textbox = true; fx.push({ type: 'show_textbox' });
-          fx.push(sp(say(st, 'retry2'), { kind: 'retry2' })); askCurrent(st, fx);
+          fx.push(note(say(st, 'retry2'), 'retry2')); askCurrent(st, fx);
         } else { // 2nd silence: kind goodbye, this row stays "not asked" for the doctor
           const q = st.plan[st.idx]; st.answers[q.id] = { status: 'not_asked', tag: q.tag };
-          fx.push(sp(say(st, 'giveUp'), { kind: 'giveup' })); nextQuestion(st, fx, ctx);
+          fx.push(note(say(st, 'giveUp'), 'giveup')); nextQuestion(st, fx, ctx);
         }
-      } else if (st.step === 'age') { st.age = null; toSex(st, fx); }
-      else if (st.step === 'sex') { st.sex = null; toComplaint(st, fx); }
+      } else if (st.step === 'age' || st.step === 'sex') optMiss(st, fx); // never advances on its own
       else if (st.step === 'reask') backToReadback(st, fx, ctx);
       else if (['language', 'who', 'complaint', 'readback', 'pickrow', 'submit', 'confirm_delete'].indexOf(st.step) >= 0) failTry(st, fx);
       break;
@@ -979,7 +1041,10 @@ export function patientReduce(state, ev, ctx) {
             st.flags.push({ phraseId: h.phraseId, label: h.label, term: h.term, quote: text, unsure: h.unsure, at: st.step });
         });
       }
-      const quality = ev.type === 'TEXT_ENTERED' ? (text ? 'ok' : 'silence') : classifyTranscript({ text, confidence: ev.confidence, multipleSpeakers: ev.multipleSpeakers });
+      let quality = ev.type === 'TEXT_ENTERED' ? (text ? 'ok' : 'silence') : classifyTranscript({ text, confidence: ev.confidence, multipleSpeakers: ev.multipleSpeakers });
+      // Natural speech scores lower: a real sentence at a question is kept (the read-back is the safety net). Fillers alone are not an answer.
+      if (quality === 'low_confidence' && (st.step === 'questions' || st.step === 'reask') && words(text).length >= 2) quality = 'ok';
+      if (quality === 'ok' && ['complaint', 'questions', 'reask'].indexOf(st.step) >= 0 && isNoiseOnly(text)) quality = 'noise';
       if (quality !== 'ok') { if (st.step !== 'thinking' && st.step !== 'done') failTry(st, fx); break; }
       st.failCount = 0; st.transcript.push({ text, at: ev.at || 0, engine: ev.engine || '' });
       if (st.step === 'thinking' || st.step === 'done' || st.step === 'discarded') break;
@@ -993,7 +1058,7 @@ export function patientReduce(state, ev, ctx) {
       if ((st.step === 'complaint' || st.step === 'questions') && !st.langDismissed) {
         const dl = ev.detectedLang && ev.detectedLang !== 'en' && ev.detectedLang !== st.lang && LANGS.some(l => l.code === ev.detectedLang) ? ev.detectedLang : null;
         const mm = ev.detectedLang ? dl : isLanguageMismatch(st.lang, text);
-        if (mm) { st.pending = { type: 'lang', lang: mm, utterance: text }; fx.push(sp(languageMismatchPrompt(st.lang, mm), { kind: 'mismatch' })); break; }
+        if (mm) { st.pending = { type: 'lang', lang: mm, utterance: text }; fx.push(note(languageMismatchPrompt(st.lang, mm), 'mismatch')); break; }
       }
       handleContent(st, fx, text, ctx);
       break;

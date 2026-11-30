@@ -138,6 +138,9 @@ p.badge{display:flex;width:fit-content;margin:.5em 0}
 .nabz-say .tx:lang(hi){line-height:1.4}
 .nabz-say.small{white-space:pre-line;font-size:19px;line-height:1.45;font-weight:600;margin-top:14px;padding-top:12px;border-top:1.5px dotted var(--lcd-dim)}
 .nabz-say.small:empty{display:none}
+.readout-note{font-size:16px;line-height:1.4;font-weight:600;margin:12px 0 0;padding-top:10px;border-top:1.5px dotted var(--lcd-dim);color:var(--lcd-ink)}
+.readout-note .tx{font-family:var(--sans);font-size:16px;font-weight:600;line-height:1.4}
+.readout-note .ro{font-size:14px;margin-top:0}
 .status{font-size:17px;font-weight:600;margin-top:10px}
 .status:empty{display:none}
 .novoice{font-size:15px;line-height:1.45;margin-top:12px;padding-top:10px;border-top:1.5px dotted var(--lcd-dim)}

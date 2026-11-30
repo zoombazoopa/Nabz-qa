@@ -67,6 +67,46 @@ const OPTIONS = {
   f2: [{ id: 'continuous', label: T('Lagataar', 'सतत', 'ఎప్పుడూ ఉంటుంది', 'সারাক্ষণ', 'Continuous') },
     { id: 'on_off', label: T('Aata-jaata', 'येतो-जातो', 'వచ్చి పోతుంది', 'আসে-যায়', 'Comes and goes') }],
 };
+// ---- Natural-speech synonyms per choice option (all languages; matched as whole tokens or phrases anywhere in the utterance). ----
+export const CHOICE_SYNONYMS = {
+  f2: {
+    continuous: ['hamesha', 'hameshaa', 'lagataar', 'lagatar', 'lagaatar', 'lagataar rehta hai', 'continuous', 'continuously', 'constant', 'constantly', 'all the time', 'din raat', 'poora din', 'pura din', 'rehta hai', 'rahta hai', 'bana rehta hai', 'banaa rehta hai', 'har waqt', 'har samay', 'non stop',
+      'सतत', 'लगातार', 'हमेशा', 'दिन रात', 'पूरा दिन', 'रहता है', 'नेहमी', 'सारखा', 'सारखे', 'दिवसभर', 'ఎప్పుడూ', 'ఎల్లప్పుడూ', 'నిరంతరం', 'সারাক্ষণ', 'সবসময়', 'সব সময়', 'একটানা', 'ক্রমাগত'],
+    on_off: ['kabhi kabhi', 'kabhikabhi', 'aata jaata', 'aata jata', 'aata jaata hai', 'on and off', 'on off', 'comes and goes', 'come and go', 'intermittent', 'off and on', 'beech beech mein', 'beech beech me', 'kabhi aata kabhi jaata', 'chadhta utarta', 'charhta utarta', 'chadh jata hai', 'utar jata hai', 'thodi der', 'kabhi kam kabhi zyada',
+      'आता जाता', 'आता-जाता', 'कभी कभी', 'कभी-कभी', 'बीच बीच में', 'चढ़ता उतरता', 'येतो जातो', 'येतो-जातो', 'कधी कधी', 'कधीकधी', 'मधूनमधून', 'मधून मधून', 'వచ్చి పోతుంది', 'వస్తుంది పోతుంది', 'అప్పుడప్పుడు', 'ఒక్కోసారి', 'আসে যায়', 'আসে-যায়', 'মাঝে মাঝে', 'কখনও কখনও', 'কখনো কখনো'],
+  },
+};
+// ---- Spoken numbers 1-99 (Hindi in Roman letters, with common spelling variants; English words are composed in core.js). ----
+const HI_NUM = ['ek', 'do', 'teen', 'char|chaar', 'paanch|panch|paach', 'chhe|chhah|chhaa|che', 'saat', 'aath|aat', 'nau', 'das',
+  'gyarah|gyaarah|igyarah', 'barah|baarah', 'terah|tehrah', 'chaudah|chaudaah', 'pandrah|pandraah', 'solah|sola', 'satrah|satraah|sattrah', 'atharah|athaarah|athara', 'unnis|unees|unnees', 'bees',
+  'ikkis|ikkees|ekkis', 'baais|bais|baaees', 'teis|teyis|tais', 'chaubis|chaubees|chaubbis', 'pachchis|pachees|pacchis|pachis|pachchees', 'chhabbis|chhabbees|chabbis', 'sattais|sattaees|sataais', 'atthais|atthaaees|athaais', 'unatis|untees|unattis|unatees', 'tees|tis',
+  'ikatis|iktis|ikattis', 'battis|battees|batees', 'taintis|tentis|tentees', 'chauntis|chautis|chauntees', 'paintis|paintees|pentis', 'chhattis|chhatis|chhattees', 'saintis|saitis|sentees', 'adtis|adhtis|artis', 'unchalis|untalis|unchaalis', 'chalis|chaalis|chaliss',
+  'iktalis|ikktalis|iktaalis', 'bayalis|byalis|bayaalis', 'taintalis|tentalis|taintaalis', 'chauvalis|chaualis|chavalis', 'paintalis|paitalis|paintaalis', 'chhiyalis|chhiyaalis|chiyalis', 'saintalis|saitalis|saintaalis', 'adtalis|adtaalis|artalis', 'unchas|unanchas|unaas', 'pachas|pachaas|pachaash|pachaasa',
+  'ikyavan|ikawan|ikyawan', 'bavan|baavan|bawan', 'tirpan|trepan|tirepan', 'chauvan|chauwan|chauvan', 'pachpan|pachpann|pachapan|pachpaan', 'chhappan|chappan|chhapan', 'sattavan|sattawan|satavan', 'atthavan|atthawan|athavan', 'unsath|unsaath|unasath', 'saath|sath|saadh',
+  'iksath|ikasath|iksaath', 'basath|baasath|bassath', 'tirsath|tirsat|tirsaath', 'chausath|chaunsath|chausat', 'painsath|painsat|painsaath', 'chhiyasath|chhiyasat|chiyasath', 'sadsath|sadsat|sarsath', 'adsath|adsat|arsath', 'unhattar|unhatar|unahattar', 'sattar|sattar',
+  'ikhattar|ikahattar|ikattar', 'bahattar|bahatar|bahuttar', 'tihattar|tihatar|tehattar', 'chauhattar|chauhatar|chaunhattar', 'pachhattar|pichattar|pachattar|pachhatar', 'chhihattar|chihattar|chiyattar', 'satattar|satahattar|sathattar', 'athattar|athahattar|athhattar', 'unnasi|unasi|unyasi', 'assi|aassi|asi',
+  'ikyasi|ikaasi', 'bayasi|beyasi|byasi', 'tirasi|tiyasi', 'chaurasi|chaurasee', 'pachasi|pichasi|pachaasi', 'chhiyasi|chiyasi', 'sattasi|satasi|sataasi', 'atthasi|athasi|athaasi', 'navasi|nawasi|nivasi', 'nabbe|nabbay|nabbey|navve',
+  'ikyanave|ikyanbe|ikyaanve', 'baanave|bayanve|baanbe', 'tiranave|tiranbe|tiranve', 'chauranave|chauranbe|chauranve', 'pachanave|pachanbe|pachanve', 'chhiyanave|chhiyanbe|chiyanve', 'sattanave|sattanbe|satanve', 'atthanave|atthanbe|athanve', 'ninyanave|ninanve|ninyanbe'];
+export const NUMBER_WORDS = (() => {
+  const m = {};
+  HI_NUM.forEach((alts, i) => alts.split('|').forEach(w => { m[w] = i + 1; }));
+  m.sau = 100; m.sao = 100;
+  // Devanagari: 1-20, the tens, and the commonest compounds
+  const dv = { 'एक': 1, 'दो': 2, 'तीन': 3, 'चार': 4, 'पांच': 5, 'पाँच': 5, 'पाच': 5, 'छह': 6, 'छः': 6, 'छे': 6, 'सात': 7, 'आठ': 8, 'नौ': 9, 'दस': 10, 'ग्यारह': 11, 'बारह': 12, 'तेरह': 13, 'चौदह': 14, 'पंद्रह': 15, 'पन्द्रह': 15, 'सोलह': 16, 'सत्रह': 17, 'अठारह': 18, 'उन्नीस': 19, 'बीस': 20,
+    'इक्कीस': 21, 'बाईस': 22, 'तेईस': 23, 'चौबीस': 24, 'पच्चीस': 25, 'छब्बीस': 26, 'सत्ताईस': 27, 'अट्ठाईस': 28, 'उनतीस': 29, 'तीस': 30, 'इकतीस': 31, 'बत्तीस': 32, 'तैंतीस': 33, 'चौंतीस': 34, 'पैंतीस': 35, 'छत्तीस': 36, 'सैंतीस': 37, 'अड़तीस': 38, 'उनतालीस': 39, 'चालीस': 40,
+    'इकतालीस': 41, 'बयालीस': 42, 'तैंतालीस': 43, 'चौवालीस': 44, 'पैंतालीस': 45, 'छियालीस': 46, 'सैंतालीस': 47, 'अड़तालीस': 48, 'उनचास': 49, 'पचास': 50, 'इक्यावन': 51, 'बावन': 52, 'तिरपन': 53, 'चौवन': 54, 'पचपन': 55, 'छप्पन': 56, 'सत्तावन': 57, 'अट्ठावन': 58, 'उनसठ': 59, 'साठ': 60,
+    'पैंसठ': 65, 'सत्तर': 70, 'पचहत्तर': 75, 'अस्सी': 80, 'नब्बे': 90, 'सौ': 100 };
+  Object.keys(dv).forEach(w => { m[w] = dv[w]; });
+  return m;
+})();
+export const EN_UNITS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
+export const EN_TENS = { twenty: 20, thirty: 30, forty: 40, fourty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+export const AGE_YOUNG_WORDS = ['bachcha', 'bachha', 'bacha', 'baccha', 'bachchi', 'bachchon', 'chhota', 'chhoti', 'baby', 'infant', 'toddler', 'newborn', 'kid', 'बच्चा', 'बच्ची', 'छोटा', 'छोटी', 'बाळ', 'పాప', 'బాబు', 'শিশু', 'বাচ্চা'];
+export const AGE_OLD_WORDS = ['budhe', 'budha', 'budhi', 'boodha', 'buzurg', 'bujurg', 'bujurag', 'elderly', 'senior', 'old', 'dadaji', 'dadiji', 'nanaji', 'naniji', 'बूढ़े', 'बुजुर्ग', 'बूढ़ा', 'वृद्ध', 'म्हातारे', 'వృద్ధ', 'বৃদ্ধ', 'বুড়ো'];
+export const SKIP_PHRASES = ['nahi batana', 'nhi batana', 'nahin batana', 'batana nahi', 'nahi bataunga', 'nahi bataungi', 'nahi bata sakta', 'nahi bata sakti', 'rehne do', 'rahne do', 'rehne dijiye', 'mat poochho', 'prefer not', 'dont want', 'no answer', 'नहीं बताना', 'रहने दो'];
+export const NOISE_WORDS = ['umm', 'um', 'uh', 'uhh', 'ah', 'aa', 'aaa', 'er', 'erm', 'mm', 'mmm', 'hmm', 'hm', 'hmmm', 'accha', 'achha', 'acha', 'toh', 'to', 'matlab', 'woh', 'wo', 'yaar', 'bas', 'हम्म', 'अं', 'अच्छा', 'तो'];
+export const NEUTRAL_WORDS = ['hai', 'hain', 'he', 'sab', 'sabhi', 'sub', 'ji', 'toh', 'to', 'bhi', 'ekdum', 'bilkul', 'is', 'it', 'its', 'thats', 'that', 'the', 'all', 'ye', 'yeh', 'woh', 'wo', 'kuch', 'aur', 'main', 'mera', 'meri', 'mere', 'hai.', 'है', 'हैं', 'सब', 'जी'];
+export const WRONG_WORDS = ['galat', 'ghalat', 'wrong', 'incorrect', 'gadbad', 'गलत'];
 
 export const BANK_SEED = [
   { id: 'f1', topic: 'Fever', source: 'seed', status: 'approved',
@@ -129,6 +169,7 @@ export const STR = {
     thinking: 'Ek minute...', typeHere: 'Yahan likhiye', send: 'Bhejiye', listen: 'Suniye', ask: 'Poochiye', speak: 'Bolna hai',
     askMedQ: 'Apna sawal boliye.', noRx: 'Abhi koi parcha nahi hai.', enterToken: 'Apna token number likhiye',
     agePrompt: 'Patient ki umar kitni hai?', sexPrompt: 'Patient purush hain ya mahila?', skip: 'Chhodiye',
+    ageHint: 'Umar saal mein boliye, jaise pachpan.', sexHint: 'Purush ya mahila boliye, ya neeche button dabaiye.',
     questionsLeft: 'Bas {n} sawaal aur.', retry2: 'Aawaaz saaf nahi aayi. Phir se boliye, ya neeche button dabaiye.', giveUp: 'Koi baat nahi, doctor aapse poochh lenge.',
     eraseConfirm: 'Sab mita dein?', restart: 'Phir se shuru karein', doneNote: 'Aapka note doctor ko bhej diya. Board par apna number dekhiye.',
     familyCue: 'Aap unki taraf se bata rahe hain.', rbConfirm: 'Haan, sahi hai', rbChange: 'Badlo', pickRow: 'Kaunsi line badalni hai? Use dabaiye.',
@@ -148,6 +189,7 @@ export const STR = {
     thinking: 'एक मिनिट...', typeHere: 'येथे लिहा', send: 'पाठवा', listen: 'ऐका', ask: 'विचारा', speak: 'बोलायचे आहे',
     askMedQ: 'तुमचा प्रश्न बोला.', noRx: 'अजून चिठ्ठी नाही.', enterToken: 'तुमचा टोकन क्रमांक लिहा',
     agePrompt: 'रुग्णाचे वय किती आहे?', sexPrompt: 'रुग्ण पुरुष आहे की स्त्री?', skip: 'वगळा',
+    ageHint: 'वय वर्षांत सांगा, उदा. पंचावन्न.', sexHint: 'पुरुष की स्त्री सांगा, किंवा खाली बटण दाबा.',
     questionsLeft: 'फक्त {n} प्रश्न बाकी.', retry2: 'आवाज नीट आला नाही. पुन्हा बोला, किंवा खाली बटण दाबा.', giveUp: 'काही हरकत नाही, डॉक्टर तुम्हाला विचारतील.',
     eraseConfirm: 'सर्व काढून टाकू का?', restart: 'पुन्हा सुरू करा', doneNote: 'तुमची नोंद डॉक्टरांना पाठवली आहे. बोर्डवर तुमचा नंबर पहा.',
     familyCue: 'तुम्ही त्यांच्या वतीने सांगत आहात.', rbConfirm: 'होय, बरोबर आहे', rbChange: 'बदला', pickRow: 'कोणती ओळ बदलायची? ती दाबा.',
@@ -167,6 +209,7 @@ export const STR = {
     thinking: 'ఒక్క నిమిషం...', typeHere: 'ఇక్కడ రాయండి', send: 'పంపండి', listen: 'వినండి', ask: 'అడగండి', speak: 'మాట్లాడండి',
     askMedQ: 'మీ ప్రశ్న చెప్పండి.', noRx: 'ఇంకా చీటీ లేదు.', enterToken: 'మీ టోకెన్ నంబర్ రాయండి',
     agePrompt: 'రోగి వయసు ఎంత?', sexPrompt: 'రోగి పురుషుడా, స్త్రీనా?', skip: 'వదిలేయండి',
+    ageHint: 'వయసు సంవత్సరాల్లో చెప్పండి, ఉదా. యాభై ఐదు.', sexHint: 'పురుషుడా, స్త్రీనా చెప్పండి, లేదా కింద బటన్ నొక్కండి.',
     questionsLeft: 'ఇంకా {n} ప్రశ్నలు మాత్రమే.', retry2: 'శబ్దం స్పష్టంగా రాలేదు. మళ్ళీ చెప్పండి, లేదా కింద బటన్ నొక్కండి.', giveUp: 'పర్వాలేదు, డాక్టర్ మిమ్మల్ని అడుగుతారు.',
     eraseConfirm: 'అంతా తొలగించమంటారా?', restart: 'మళ్ళీ మొదలుపెట్టండి', doneNote: 'మీ నోట్ డాక్టర్‌కు పంపాం. బోర్డులో మీ నంబర్ చూడండి.',
     familyCue: 'మీరు వారి తరపున చెబుతున్నారు.', rbConfirm: 'అవును, సరైనదే', rbChange: 'మార్చండి', pickRow: 'ఏ వరుస మార్చాలి? దాన్ని నొక్కండి.',
@@ -186,6 +229,7 @@ export const STR = {
     thinking: 'এক মিনিট...', typeHere: 'এখানে লিখুন', send: 'পাঠান', listen: 'শুনুন', ask: 'জিজ্ঞাসা করুন', speak: 'বলুন',
     askMedQ: 'আপনার প্রশ্ন বলুন।', noRx: 'এখনও প্রেসক্রিপশন নেই।', enterToken: 'আপনার টোকেন নম্বর লিখুন',
     agePrompt: 'রোগীর বয়স কত?', sexPrompt: 'রোগী পুরুষ না মহিলা?', skip: 'এড়িয়ে যান',
+    ageHint: 'বয়স বছরে বলুন, যেমন পঞ্চান্ন।', sexHint: 'পুরুষ না মহিলা বলুন, বা নিচের বোতাম চাপুন।',
     questionsLeft: 'আর মাত্র {n}টি প্রশ্ন।', retry2: 'আওয়াজ স্পষ্ট শোনা যায়নি। আবার বলুন, বা নিচের বোতাম চাপুন।', giveUp: 'কোনো ব্যাপার না, ডাক্তার আপনাকে জিজ্ঞাসা করবেন।',
     eraseConfirm: 'সব মুছে ফেলব?', restart: 'আবার শুরু করুন', doneNote: 'আপনার নোট ডাক্তারকে পাঠানো হয়েছে। বোর্ডে আপনার নম্বর দেখুন।',
     familyCue: 'আপনি ওনার হয়ে বলছেন।', rbConfirm: 'হ্যাঁ, ঠিক আছে', rbChange: 'বদলান', pickRow: 'কোন লাইন বদলাবেন? সেটি চাপুন।',
@@ -205,6 +249,7 @@ export const STR = {
     thinking: 'One moment...', typeHere: 'Type here', send: 'Send', listen: 'Listen', ask: 'Ask', speak: 'Speak',
     askMedQ: 'Say your question.', noRx: 'No prescription yet.', enterToken: 'Enter your token number',
     agePrompt: 'How old is the patient?', sexPrompt: 'Is the patient male or female?', skip: 'Skip',
+    ageHint: 'Say the age in years, like fifty-five.', sexHint: 'Say male or female, or tap a button below.',
     questionsLeft: 'Just {n} more to go.', retry2: 'I could not hear that clearly. Please say it again, or tap a button below.', giveUp: 'No problem, the doctor will ask you.',
     eraseConfirm: 'Delete everything?', restart: 'Start again', doneNote: 'Your note has been sent to the doctor. Look at the board for your number.',
     familyCue: 'You are speaking on their behalf.', rbConfirm: 'Yes, that is right', rbChange: 'Change', pickRow: 'Which line do you want to change? Tap it.',
@@ -310,7 +355,7 @@ export const HI_SPOKEN = {
   teen: 'तीन', tha: 'था', thand: 'ठंड', the: 'थे', thi: 'थी', thoda: 'थोड़ा', toh: 'तो', token: 'टोकन', ulti: 'उल्टी', unhe: 'उन्हें', unki: 'उनकी', unko: 'उनको',
   upar: 'ऊपर', utaarne: 'उतारने', utre: 'उतरे', wapas: 'वापस', ya: 'या', yahan: 'यहाँ', yeh: 'यह',
   is: 'इस', device: 'डिवाइस', par: 'पर', awaaz: 'आवाज़', kripya: 'कृपया', screen: 'स्क्रीन', padhiye: 'पढ़िए', tarika: 'तरीका', ka: 'का',
-  umar: 'उम्र', kitni: 'कितनी', purush: 'पुरुष', mahila: 'महिला', anya: 'अन्य', chhodiye: 'छोड़िए', bas: 'बस', sawaal: 'सवाल', aawaaz: 'आवाज़', saaf: 'साफ़',
+  saal: 'साल', jaise: 'जैसे', pachpan: 'पचपन', umar: 'उम्र', kitni: 'कितनी', purush: 'पुरुष', mahila: 'महिला', anya: 'अन्य', chhodiye: 'छोड़िए', bas: 'बस', sawaal: 'सवाल', aawaaz: 'आवाज़', saaf: 'साफ़',
   aayi: 'आई', neeche: 'नीचे', button: 'बटन', dabaiye: 'दबाइए', aapse: 'आपसे', poochh: 'पूछ', lenge: 'लेंगे', mita: 'मिटा', dein: 'दें', shuru: 'शुरू',
   bhej: 'भेज', board: 'बोर्ड', dekhiye: 'देखिए', taraf: 'तरफ़', bata: 'बता', badlo: 'बदलो', line: 'लाइन', badalni: 'बदलनी', use: 'उसे', nabz: 'नब्ज़', ab: 'अब',
   hindi: 'हिंदी', marathi: 'मराठी', telugu: 'तेलुगु', bengali: 'बंगाली', english: 'इंग्लिश',

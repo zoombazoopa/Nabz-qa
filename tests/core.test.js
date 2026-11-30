@@ -834,7 +834,7 @@ test('C14: spoken age and sex', () => {
   const r = run(startEv.slice(0, 3).concat([{ type: 'UTTERANCE', text: '45 saal' }, { type: 'UTTERANCE', text: 'purush' }]));
   eq(r.st.age, 'a41_60'); eq(r.st.sex, 'M'); eq(r.st.step, 'complaint');
   const r2 = run(startEv.slice(0, 3).concat([{ type: 'UTTERANCE', text: 'umm' }])); eq(r2.st.step, 'age');
-  const r3 = run(startEv.slice(0, 3).concat([{ type: 'TIMEOUT' }, { type: 'TIMEOUT' }])); eq(r3.st.step, 'complaint'); eq(r3.st.age, null);
+  const r3 = run(startEv.slice(0, 3).concat([{ type: 'TIMEOUT' }, { type: 'TIMEOUT' }])); eq(r3.st.step, 'age'); eq(r3.st.age, null); // silence never skips age
 });
 test('C14: age/sex shown on queue, summary and nurse alert', () => {
   const pt = P('a', 5, { age: 'a41_60', sex: 'M', flags: [{ phraseId: 'chest', label: 'Chest pain', quote: 'q' }] });
@@ -918,6 +918,98 @@ test('v2: demo stomach patient is 41-60 M, others scripted', () => {
 });
 
 test('cleanAnswer keeps the words when the answer only echoes the question', () => eq(answerLine(cleanAnswer(BANK_SEED.find(q => q.id === 'f2'), 'kabhi aata hai kabhi jaata hai', 'hi'), 'hi'), 'kabhi aata hai kabhi jaata hai'));
+
+
+// ---------- NATURAL ANSWERS (voice usability) ----------
+const NQ = startEv.concat([{ type: 'UTTERANCE', text: 'bukhar' }, { type: 'LLM_RESULT', raw: JSON.stringify({ complaints: ['fever'], answered: [], questions: [{ bankId: 'f3' }, { bankId: 'f2' }, { bankId: 'f4' }] }) }]);
+const NQ2 = NQ.concat([{ type: 'UTTERANCE', text: 'lagataar' }]); // f2 answered, now on f3 (yes/no)
+const ask1 = t => run(NQ2.concat([{ type: 'UTTERANCE', text: t }]));
+['thoda thoda', 'raat ko hi hota hai', 'kabhi kabhi', 'shaam ko aur subah'].forEach(t => test('natural yes/no answer accepted first try: ' + t, () => {
+  const r = ask1(t); eq(r.st.idx, 2); eq(r.st.answers.f3.quote, t); eq(r.st.answers.f3.status, 'said'); ok(!r.said.some(x => x === STR.hi.retry));
+}));
+test('yes/no: haan and pata nahi keep their status', () => { eq(ask1('haan').st.answers.f3.status, 'said'); eq(ask1('pata nahi').st.answers.f3.status, 'dont_know'); eq(ask1('nahi').st.answers.f3.status, 'denied'); });
+test('yes/no: filler only is re-asked, not saved', () => { const r = ask1('umm hmm'); eq(r.st.idx, 1); ok(r.said[r.said.length - 1] === STR.hi.retry); eq(r.st.answers.f3, undefined); });
+test('yes/no: samjha nahi gets the simpler question', () => { const r = ask1('samjha nahi'); eq(r.st.idx, 1); ok(r.fx[r.fx.length - 1].simpler); });
+test('yes/no: low-confidence sentence is kept', () => eq(run(NQ2.concat([{ type: 'UTTERANCE', text: 'thoda thoda hota hai', confidence: 0.3 }])).st.idx, 2));
+const CQ = NQ; // on f2 (choice)
+const askC = t => run(CQ.concat([{ type: 'UTTERANCE', text: t }]));
+test('choice: precondition is f2', () => eq(run(CQ).st.plan[run(CQ).st.idx].id, 'f2'));
+[['kabhi kabhi', 'on_off'], ['on and off', 'on_off'], ['beech beech mein', 'on_off'], ['chadhta utarta rehta hai', 'on_off'], ['hamesha', 'continuous'], ['din raat rehta hai', 'continuous'], ['poora din', 'continuous'], ['continuous', 'continuous'], ['Aata-jaata', 'on_off'], ['Lagataar', 'continuous']]
+  .forEach(([t, id]) => test('choice: "' + t + '" -> ' + id, () => { const r = askC(t); eq(r.st.answers.f2.choice, id); eq(r.st.idx, 1); eq(r.st.answers.f2.quote, t); }));
+test('choice: unmatched content is accepted as said, no re-ask', () => { const r = askC('ye to dekhna padega'); eq(r.st.idx, 1); eq(r.st.answers.f2.status, 'said'); eq(r.st.answers.f2.choice, undefined); });
+test('choice: synonyms exist for every option', () => { ok(CHOICE_SYNONYMS.f2.continuous.length > 8 && CHOICE_SYNONYMS.f2.on_off.length > 8); LC5.forEach(l => ok(CHOICE_SYNONYMS.f2.continuous.some(w => /[^\x00-\x7F]/.test(w)) || l === 'hi' || l === 'en')); });
+test('age words: ek to das, teens, tens, compounds', () => {
+  eq(parseAgeBand('pachpan saal'), 'a41_60'); eq(parseAgeBand('paintalis'), 'a41_60'); eq(parseAgeBand('pachees'), 'a18_40'); eq(parseAgeBand('painsath saal ka'), 'a60p');
+  eq(parseAgeBand('chalis'), 'a18_40'); eq(parseAgeBand('chaalis saal'), 'a18_40'); eq(parseAgeBand('pachas'), 'a41_60'); eq(parseAgeBand('sattar'), 'a60p'); eq(parseAgeBand('assi'), 'a60p'); eq(parseAgeBand('nabbe'), 'a60p');
+  eq(parseAgeBand('tees'), 'a18_40'); eq(parseAgeBand('gyarah saal'), 'a5_17'); eq(parseAgeBand('bees'), 'a18_40'); eq(parseAgeBand('char saal'), 'u5'); eq(parseAgeBand('das'), 'a5_17'); eq(parseAgeBand('ek'), 'u5');
+  eq(parseAgeBand('saath saal'), 'a41_60'); eq(parseAgeBand('fifty five'), 'a41_60'); eq(parseAgeBand('seventy two years'), 'a60p'); eq(parseAgeBand('पचपन साल'), 'a41_60'); eq(parseAgeBand('पैंतालीस'), 'a41_60'); eq(parseAgeBand('३०'), 'a18_40'); eq(parseAgeBand('55 saal'), 'a41_60');
+});
+test('age words: 1-99 every Hindi word maps back to its number', () => { for (let n = 1; n <= 99; n++) ok(Object.keys(NUMBER_WORDS).some(w => NUMBER_WORDS[w] === n && /^[a-z]+$/.test(w)), 'missing ' + n); });
+test('age phrases: bachcha, budhe, band words, months', () => {
+  eq(parseAgeBand('chhota bachcha hai'), 'u5'); eq(parseAgeBand('bachcha'), 'u5'); eq(parseAgeBand('budhe hain'), 'a60p'); eq(parseAgeBand('buzurg'), 'a60p');
+  eq(parseAgeBand('saath se upar'), 'a60p'); eq(parseAgeBand('60+'), 'a60p'); eq(parseAgeBand('6 mahine'), 'u5'); eq(parseAgeBand('mere saath aaya hai'), undefined);
+});
+test('age skip phrases and unparseable', () => { eq(parseAgeBand('nahi batana'), null); eq(parseAgeBand('chhodiye'), null); eq(parseAgeBand('rehne do'), null); eq(parseAgeBand('kuch bhi'), undefined); });
+test('sex synonyms', () => {
+  ['aadmi', 'purush', 'mard', 'ladka', 'male', 'man', 'gents', 'bhai'].forEach(w => eq(parseSex(w), 'M', w));
+  ['aurat', 'mahila', 'stree', 'ladki', 'female', 'woman', 'ladies', 'behen', 'mahila hain'].forEach(w => eq(parseSex(w), 'F', w));
+  eq(parseSex('other'), 'O'); eq(parseSex('anya'), 'O'); eq(parseSex('nahi batana'), null); eq(parseSex('chhodiye'), null); eq(parseSex('kuch aur'), undefined);
+});
+const AGE_EV = startEv.slice(0, 3);
+test('age step: natural spoken age moves on', () => { const r = run(AGE_EV.concat([{ type: 'UTTERANCE', text: 'pachpan saal' }])); eq(r.st.age, 'a41_60'); eq(r.st.step, 'sex'); });
+test('sex step: mahila -> F', () => { const r = run(AGE_EV.concat([{ type: 'UTTERANCE', text: '30' }, { type: 'UTTERANCE', text: 'mahila' }])); eq(r.st.sex, 'F'); eq(r.st.step, 'complaint'); });
+test('age: first unparseable gets the hint once, then waits for a tap', () => {
+  const r1 = run(AGE_EV.concat([{ type: 'UTTERANCE', text: 'kuch bhi' }])); eq(r1.st.step, 'age'); eq(r1.st.waitTap, false); eq(r1.said[r1.said.length - 1], STR.hi.ageHint);
+  const r2 = run(AGE_EV.concat([{ type: 'UTTERANCE', text: 'kuch bhi' }, { type: 'UTTERANCE', text: 'kuch aur' }])); eq(r2.st.step, 'age'); eq(r2.st.waitTap, true); eq(r2.said.filter(x => x === STR.hi.ageHint).length, 1);
+});
+test('age: silence never advances; hint at most once; then waits', () => {
+  const r = run(AGE_EV.concat([{ type: 'TIMEOUT' }, { type: 'TIMEOUT' }, { type: 'TIMEOUT' }, { type: 'TIMEOUT' }]));
+  eq(r.st.step, 'age'); eq(r.st.age, null); eq(r.st.waitTap, true); eq(r.said.filter(x => x === STR.hi.ageHint).length, 1);
+});
+test('sex: silence never advances; hint at most once', () => {
+  const r = run(AGE_EV.concat([{ type: 'AGE_CHOSEN', band: 'a18_40' }, { type: 'TIMEOUT' }, { type: 'TIMEOUT' }, { type: 'TIMEOUT' }]));
+  eq(r.st.step, 'sex'); eq(r.st.waitTap, true); eq(r.said.filter(x => x === STR.hi.sexHint).length, 1);
+});
+test('age: failed listen (noise) does not advance either', () => { const r = run(AGE_EV.concat([{ type: 'UTTERANCE', text: '', confidence: 0 }, { type: 'UTTERANCE', text: '...' }, { type: 'UTTERANCE', text: '??' }])); eq(r.st.step, 'age'); eq(r.st.waitTap, true); });
+test('age: a tap still works after waiting, and BARGE_IN re-opens listening', () => {
+  const w = run(AGE_EV.concat([{ type: 'TIMEOUT' }, { type: 'TIMEOUT' }])); eq(w.st.waitTap, true);
+  eq(run(AGE_EV.concat([{ type: 'TIMEOUT' }, { type: 'TIMEOUT' }, { type: 'BARGE_IN' }])).st.waitTap, false);
+  const t = run(AGE_EV.concat([{ type: 'TIMEOUT' }, { type: 'TIMEOUT' }, { type: 'AGE_CHOSEN', band: 'a60p' }])); eq(t.st.age, 'a60p'); eq(t.st.step, 'sex'); eq(t.st.waitTap, false);
+});
+test('age/sex hints exist in all 5 languages', () => LC5.forEach(l => { ok(STR[l].ageHint && STR[l].sexHint, l); }));
+test('doctor questions keep escalation: silence twice -> not_asked', () => { const r = run(NQ.concat([{ type: 'TIMEOUT' }, { type: 'TIMEOUT' }])); eq(r.st.answers.f2.status, 'not_asked'); eq(r.st.idx, 1); });
+// read-back and erase confirm
+const RBQ = RB_EV; // ends at the read-back
+test('readback natural yes variants confirm', () => ['haan theek hai', 'sab sahi', 'bilkul', 'haan bilkul sab sahi hai', 'yes correct', 'theek hai'].forEach(t => eq(interpretReadbackReply(t).kind, 'confirm', t)));
+test('readback natural no variants -> deny / correct', () => {
+  ['nahi galat hai', 'galat hai', 'sahi nahi hai', 'nahi'].forEach(t => eq(interpretReadbackReply(t).kind, 'deny', t));
+  eq(interpretReadbackReply('nahi, do din se').kind, 'correct');
+});
+test('readback: "nahi galat hai" opens row picking', () => { const r = run(RBQ.concat([{ type: 'UTTERANCE', text: 'nahi galat hai' }])); eq(r.st.step, 'pickrow'); });
+test('readback: "sab sahi" goes to submit', () => eq(run(RBQ.concat([{ type: 'UTTERANCE', text: 'sab sahi' }])).st.step, 'submit'));
+test('submit: natural yes submits, natural no asks before erasing', () => {
+  eq(run(RBQ.concat([{ type: 'UTTERANCE', text: 'haan theek hai' }, { type: 'UTTERANCE', text: 'haan bhej do' }])).st.submitted, true);
+  eq(run(RBQ.concat([{ type: 'UTTERANCE', text: 'sab sahi' }, { type: 'UTTERANCE', text: 'nahi mat bhejo' }])).st.step, 'confirm_delete');
+});
+test('erase confirm: natural variants', () => {
+  const E = RBQ.concat([{ type: 'UTTERANCE', text: 'sab sahi' }, { type: 'UTTERANCE', text: 'nahi' }]);
+  eq(run(E.concat([{ type: 'UTTERANCE', text: 'nahi nahi mat mitao' }])).st.step, 'submit');
+  eq(run(E.concat([{ type: 'UTTERANCE', text: 'haan mita do' }])).st.step, 'discarded');
+  eq(run(E.concat([{ type: 'UTTERANCE', text: 'haan bilkul' }])).st.step, 'discarded');
+});
+// the question stays on screen: transient lines are notes
+test('retry, retry2, giveup, mismatch and deflect are notes, never the question', () => {
+  const noteKinds = fx => fx.filter(f => f.type === 'speak' && f.note).map(f => f.kind);
+  ok(noteKinds(run(NQ.concat([{ type: 'UTTERANCE', text: 'umm' }])).fx).indexOf('retry') >= 0);
+  ok(noteKinds(run(NQ.concat([{ type: 'TIMEOUT' }])).fx).indexOf('retry2') >= 0);
+  ok(noteKinds(run(NQ.concat([{ type: 'TIMEOUT' }, { type: 'TIMEOUT' }])).fx).indexOf('giveup') >= 0);
+  ok(noteKinds(run(NQ.concat([{ type: 'UTTERANCE', text: 'mala khup taap aahe ani dukhte' }])).fx).indexOf('mismatch') >= 0);
+  ok(noteKinds(run(NQ.concat([{ type: 'UTTERANCE', text: 'mujhe kya hua hai' }])).fx).indexOf('deflect') >= 0);
+  ok(noteKinds(run(AGE_EV.concat([{ type: 'TIMEOUT' }])).fx).indexOf('hint') >= 0);
+  ok(noteKinds(run(RB_EV.concat([{ type: 'TIMEOUT' }])).fx).indexOf('retry') >= 0);
+  ok(noteKinds(run(startEv.concat([{ type: 'TIMEOUT' }])).fx).indexOf('retry') >= 0); // complaint
+});
+test('questions never carry the note flag', () => run(NQ).fx.filter(f => f.type === 'speak' && f.kind === 'question').forEach(f => ok(!f.note)));
 
 print('PASS ' + __pass + '  FAIL ' + __fail);
 if (__fail) throw new Error('tests failed');

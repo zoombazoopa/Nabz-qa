@@ -341,7 +341,7 @@ function homeView() {
 const TEXTBOX_STEPS = ['complaint', 'questions', 'readback', 'pickrow', 'reask', 'submit', 'confirm_delete']; // never on the language/who/age/sex tiles
 function patientView() {
   let st = initPatientState({ id: 'P-' + Math.random().toString(36).slice(2, 8) });
-  let lastSay = '', lastSpoken = '', replaySeq = 0, rbRows = null, rbAsk = '', noVoiceLang = null, status = '', pendingEv = 0, chain = Promise.resolve(), listenSeq = 0, skipSpeech = false, rxShown = false;
+  let lastSay = '', lastNote = '', lastKey = '', lastSpoken = '', replaySeq = 0, rbRows = null, rbAsk = '', noVoiceLang = null, status = '', pendingEv = 0, chain = Promise.resolve(), listenSeq = 0, skipSpeech = false, rxShown = false;
   const L = () => st.lang || 'hi';
   const ctx = () => ({ bank: db.bank, phrases: db.phrases, allocToken });
   const el = { live: h('div', { class: 'live' }), status: h('div', { class: 'status' }), pulse: pulseLine() };
@@ -401,6 +401,7 @@ function patientView() {
     if (post) keys.push(post.keys);
     const readout = h('div', { class: 'lcd readout', lang: langCode(lang), 'aria-live': 'polite' },
       h('div', { class: 'nabz-say' }, bi(lastSay || '...', lang)),
+      lastNote ? h('p', { class: 'readout-note', lang: langCode(lang), 'data-kind': 'note' }, bi(lastNote, lang)) : null, // retry / no-answer / mismatch: under the question, never instead of it
       ...screen,
       done ? h('p', { class: 'done-note', lang: langCode(lang) }, bi(T.doneNote, lang)) : null,
       tokenBoard, post ? post.out : null,
@@ -413,6 +414,13 @@ function patientView() {
       h('main', { class: 'pbody' }, progress, h('div', { class: 'bezel' }, readout),
         keys.length ? h('div', { class: 'tray' + (trayLabel ? ' labelled' : '') }, trayLabel ? h('span', { class: 'eng tray-label' }, trayLabel) : null, ...keys) : null)));
     el.status.textContent = status; syncPulse();
+  }
+  // A note (retry, no-answer, language mismatch, deflect) is a secondary line: the current question stays the main text.
+  function showSay(f) {
+    if (f.note) { lastNote = f.text; return; }
+    const key = f.kind + ':' + (f.qid || '');
+    if (key !== lastKey) lastNote = ''; // a new question clears the old note; asking the same one again keeps it
+    lastKey = key; lastSay = f.kind === 'readback' ? f.header : f.text; lastSpoken = f.text;
   }
   function setStatus(s) { status = s; el.status.textContent = s; syncPulse(); }
   // B8: re-speak the current line. Stops listening first; listening resumes afterwards exactly as after any spoken line.
@@ -483,7 +491,7 @@ function patientView() {
     for (const f of r.effects) {
       if (f.type === 'speak') {
         if (f.kind === 'readback' || f.kind === 'pickrow') { if (f.rows) rbRows = f.rows; if (f.kind === 'readback') rbAsk = f.ask; }
-        lastSay = f.kind === 'readback' ? f.header : f.text; lastSpoken = f.text; render();
+        showSay(f); render();
         if (!skipSpeech) { phase('SPEECH_STARTED'); render(); await speak(f.text, L()); phase('SPEECH_ENDED'); render(); }
       }
       else if (f.type === 'stop_speaking') { stopSpeech(); }
@@ -494,7 +502,7 @@ function patientView() {
         let raw = null;
         try { raw = await callLlm(f.request.system, f.request.user); } catch (e) { raw = null; }
         const r2 = patientReduce(st, raw ? { type: 'LLM_RESULT', raw } : { type: 'LLM_FAILED' }, ctx()); st = r2.state;
-        for (const g of r2.effects) if (g.type === 'speak') { lastSay = g.text; lastSpoken = g.text; render(); phase('SPEECH_STARTED'); render(); await speak(g.text, L()); phase('SPEECH_ENDED'); }
+        for (const g of r2.effects) if (g.type === 'speak') { showSay(g); render(); phase('SPEECH_STARTED'); render(); await speak(g.text, L()); phase('SPEECH_ENDED'); }
       }
       else if (f.type === 'save') { db.patients = db.patients.filter(p => p.id !== st.id).concat([touchStamp(clone(st))]); saveDb(); }
       else if (f.type === 'delete_all') { if (db.patients.some(p => p.id === st.id)) { db = deletePatient(db, st.id); saveDb(); } } // a discard before submit never stored anything
@@ -502,6 +510,7 @@ function patientView() {
     skipSpeech = false; setStatus(''); if (st.phase !== 'idle') phase('SPEECH_ENDED'); render();
   }
   async function autoListen() {
+    if (st.waitTap && !skipSpeech) return; // age/sex: after one hint, wait for a tap (a key, Skip or the talk key)
     if (!stepListens(st) || (st.textbox && st.step !== 'questions') || skipSpeech) { if (skipSpeech) { skipSpeech = false; } else return; }
     if (!stepListens(st) || sttEngine() === 'typing') { render(); return; }
     const my = ++listenSeq; phase('LISTEN_STARTED'); el.live.textContent = ''; render();
