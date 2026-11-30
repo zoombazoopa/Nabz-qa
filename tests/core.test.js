@@ -617,5 +617,7 @@ test('summary: cleaned answer added, exact quote kept and verified', () => {
   eq(l('f1').quoteOk, false); eq(l('f1').needsCheck, true);
 });
 
+test('cleanAnswer keeps question words inside the answer', () => eq(answerLine(cleanAnswer(BANK_SEED.find(q => q.id === 's6'), 'Haan, Brufen li thi', 'hi'), 'hi'), 'Haan, Brufen li thi'));
+
 print('PASS ' + __pass + '  FAIL ' + __fail);
 if (__fail) throw new Error('tests failed');

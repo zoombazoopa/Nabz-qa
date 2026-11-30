@@ -585,8 +585,11 @@ export function cleanAnswer(question, answerText, lang) {
     if (fill(t.n) || (yes(t.n) && KEEP_YES.indexOf(t.n) < 0)) return;
     if (no(t.n) && leading) return;
     leading = false;
-    if (!qset.has(sk(t.n))) kept.push(t);
+    kept.push(t);
   });
+  // Drop words echoed from the question only at the edges ("raat ko thand lagti hai" -> "raat ko"), never inside ("Brufen li thi").
+  while (kept.length && qset.has(sk(kept[0].n))) kept.shift();
+  while (kept.length && qset.has(sk(kept[kept.length - 1].n))) kept.pop();
   if (status === 'said' && kept.length && kept.every(t => no(t.n))) return { status: 'no', detail: '' };
   return { status, detail: kept.map(t => t.w).join(' ') };
 }
