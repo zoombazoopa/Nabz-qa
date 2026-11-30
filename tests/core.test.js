@@ -327,12 +327,12 @@ function run(events, ctx) {
 }
 const FEVER_LLM = JSON.stringify({ complaints: ['fever 3 days'], answered: [{ bankId: 'f1', status: 'said', quote: 'teen din se bukhar' }, { bankId: 'f2', status: 'said', quote: 'kabhi aata kabhi jaata' }],
   questions: [{ bankId: 'f3' }, { bankId: 'f4' }, { bankId: 'f5' }] });
-const startEv = [{ type: 'START' }, { type: 'LANG_CHOSEN', lang: 'hi' }, { type: 'WHO_CHOSEN', who: 'self' }];
+const startEv = [{ type: 'START' }, { type: 'LANG_CHOSEN', lang: 'hi' }, { type: 'WHO_CHOSEN', who: 'self' }, { type: 'AGE_CHOSEN', band: null }, { type: 'SEX_CHOSEN', sex: null }];
 test('flow: start asks language', () => eq(run([{ type: 'START' }]).said[0], 'Kaunsi bhasha?'));
 test('flow: who prompt, family says unhe', () => {
   const r = run([{ type: 'START' }, { type: 'LANG_CHOSEN', lang: 'hi' }]); ok(r.said.indexOf('Aap patient hain ya parivaar se?') >= 0);
   eq(r.st.token, null);
-  const f = run(startEv.slice(0, 2).concat([{ type: 'WHO_CHOSEN', who: 'family' }])); ok(f.said.some(s => s.indexOf('Unki takleef') === 0));
+  const f = run(startEv.slice(0, 2).concat([{ type: 'WHO_CHOSEN', who: 'family' }, { type: 'AGE_CHOSEN', band: null }, { type: 'SEX_CHOSEN', sex: null }])); ok(f.said.some(s => s.indexOf('Unki takleef') === 0));
   const s = run(startEv); ok(s.said.some(x => x === 'Apni takleef bataiye.'));
 });
 test('flow: spoken language choice', () => {
@@ -415,7 +415,7 @@ test('flow: STT engine switch keeps transcript', () => {
   eq(r.st.transcript.length, 1); ok(r.fx.some(f => f.type === 'switch_engine'));
 });
 test('flow: discard deletes everything', () => {
-  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'DISCARD' }]));
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'DISCARD' }, { type: 'ERASE_CONFIRMED' }]));
   eq(r.st.transcript.length, 0); eq(r.st.token, null); eq(r.st.flags.length, 0); ok(r.fx.some(f => f.type === 'delete_all'));
 });
 test('flow: barge-in stops speaking', () => ok(run([{ type: 'START' }, { type: 'BARGE_IN' }]).fx.some(f => f.type === 'stop_speaking')));
@@ -455,7 +455,7 @@ test('tokens: none at language choice, allocated once at submit', () => {
 test('tokens: discard burns no number', () => {
   const d = { tokenCounter: 0 };
   const ctx = { bank: BANK, phrases: RED_FLAG_SEEDS, allocToken: () => allocateToken(d) };
-  run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'DISCARD' }]), ctx);
+  run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'DISCARD' }, { type: 'ERASE_CONFIRMED' }]), ctx);
   eq(d.tokenCounter, 0);
   eq(run(startEv.concat([{ type: 'SUBMIT' }]), ctx).st.token, 1);
 });
@@ -473,6 +473,7 @@ function playDemo(sc, useLlm, d, bank) {
     });
   };
   step({ type: 'START' }); step({ type: 'LANG_CHOSEN', lang: sc.lang }); step({ type: 'WHO_CHOSEN', who: sc.who });
+  step({ type: 'AGE_CHOSEN', band: sc.age || null }); step({ type: 'SEX_CHOSEN', sex: sc.sex || null });
   sc.utterances.forEach(u => step({ type: 'UTTERANCE', text: u, confidence: 0.9 }));
   step({ type: 'SUBMIT' });
   return { st, said };
@@ -618,6 +619,303 @@ test('summary: cleaned answer added, exact quote kept and verified', () => {
 });
 
 test('cleanAnswer keeps question words inside the answer', () => eq(answerLine(cleanAnswer(BANK_SEED.find(q => q.id === 's6'), 'Haan, Brufen li thi', 'hi'), 'hi'), 'Haan, Brufen li thi'));
+
+// =====================================================================
+// NABZ v2
+// =====================================================================
+const LC5 = ['hi', 'mr', 'te', 'bn', 'en'];
+const RB_EV = startEv.concat([{ type: 'UTTERANCE', text: 'Teen din se bukhar hai, kabhi aata kabhi jaata' }, { type: 'LLM_RESULT', raw: FEVER_LLM },
+  { type: 'UTTERANCE', text: 'Haan, raat ko' }, { type: 'UTTERANCE', text: 'Pata nahi' }, { type: 'UTTERANCE', text: 'Nahi' }]);
+const SUBMIT_EV = RB_EV.concat([{ type: 'UTTERANCE', text: 'Haan' }]);
+
+// ---------- A1: nahi at submit never deletes ----------
+test('A1: reaching submit step', () => eq(run(SUBMIT_EV).st.step, 'submit'));
+['Nahi', 'na', 'nahi nahi', 'mat bhejo'].forEach(t => test('A1: spoken "' + t + '" at submit asks before deleting', () => {
+  const r = run(SUBMIT_EV.concat([{ type: 'UTTERANCE', text: t }]));
+  eq(r.st.step, 'confirm_delete'); ok(!r.fx.some(f => f.type === 'delete_all')); ok(r.st.transcript.length > 0);
+  eq(r.said[r.said.length - 1], 'Sab mita dein?');
+}));
+test('A1: Haan at confirm deletes, then Phir se shuru restarts', () => {
+  const r = run(SUBMIT_EV.concat([{ type: 'UTTERANCE', text: 'nahi' }, { type: 'UTTERANCE', text: 'Haan' }]));
+  eq(r.st.step, 'discarded'); ok(r.fx.some(f => f.type === 'delete_all')); eq(r.st.transcript.length, 0);
+  const r2 = run(SUBMIT_EV.concat([{ type: 'UTTERANCE', text: 'nahi' }, { type: 'UTTERANCE', text: 'Haan' }, { type: 'RESTART' }]));
+  eq(r2.st.step, 'language'); eq(r2.st.lang, null); eq(r2.st.token, null); eq(r2.st.id, 'P-1'); eq(r2.said[r2.said.length - 1], 'Kaunsi bhasha?');
+});
+test('A1: Nahi at confirm goes back to submit, nothing deleted', () => {
+  const r = run(SUBMIT_EV.concat([{ type: 'UTTERANCE', text: 'nahi' }, { type: 'UTTERANCE', text: 'Nahi' }]));
+  eq(r.st.step, 'submit'); ok(!r.fx.some(f => f.type === 'delete_all')); ok(r.st.transcript.length > 0);
+  eq(r.said[r.said.length - 1], 'Note doctor ko bhejein?');
+});
+test('A1: Don\'t-submit button needs a confirm; ERASE_CANCELLED keeps data', () => {
+  const r = run(SUBMIT_EV.concat([{ type: 'DISCARD' }]));
+  eq(r.st.step, 'confirm_delete'); ok(!r.fx.some(f => f.type === 'delete_all'));
+  const r2 = run(SUBMIT_EV.concat([{ type: 'DISCARD' }, { type: 'ERASE_CANCELLED' }])); eq(r2.st.step, 'submit'); ok(r2.st.transcript.length > 0);
+  const r3 = run(SUBMIT_EV.concat([{ type: 'DISCARD' }, { type: 'ERASE_CONFIRMED' }])); eq(r3.st.step, 'discarded'); ok(r3.fx.some(f => f.type === 'delete_all'));
+});
+test('A1: unclear reply at confirm repeats the question', () => eq(run(SUBMIT_EV.concat([{ type: 'UTTERANCE', text: 'nahi' }, { type: 'UTTERANCE', text: 'umm kuch' }])).st.step, 'confirm_delete'));
+test('A1: submit still works by voice and button', () => {
+  eq(run(SUBMIT_EV.concat([{ type: 'UTTERANCE', text: 'haan bhejo' }])).st.submitted, true);
+  eq(run(SUBMIT_EV.concat([{ type: 'SUBMIT' }])).st.submitted, true);
+});
+
+// ---------- A2: question kinds and answer buttons ----------
+test('A2: bank kinds', () => {
+  const k = id => BANK_SEED.find(q => q.id === id).kind;
+  ['f1', 's1', 's2'].forEach(id => eq(k(id), 'open')); eq(k('f2'), 'choice');
+  ['f3', 'f4', 'f5', 'f6', 's3', 's4', 's5', 's6', 'x1', 'x2'].forEach(id => eq(k(id), 'yesno'));
+  BANK_SEED.forEach(q => ok(['yesno', 'choice', 'open'].indexOf(q.kind) >= 0, q.id));
+});
+test('A2: f2 options in 5 languages', () => {
+  const f2 = BANK_SEED.find(q => q.id === 'f2'); eq(f2.options.length, 2);
+  f2.options.forEach(o => LC5.forEach(l => ok(o.label[l], o.id + ' ' + l)));
+  eq(f2.options[0].label.hi, 'Lagataar'); eq(f2.options[1].label.hi, 'Aata-jaata');
+});
+test('A2: answerOptions yes/no, choice, open', () => {
+  const yn = answerOptions(BANK_SEED.find(q => q.id === 'f3'), 'hi');
+  eq(yn.map(o => o.id), ['yes', 'no', 'dont_know']); eq(yn.map(o => o.label), ['Haan', 'Nahi', 'Pata nahi']); eq(yn.map(o => o.text), ['Haan', 'Nahi', 'Pata nahi']);
+  eq(answerOptions(BANK_SEED.find(q => q.id === 'f3'), 'en').map(o => o.label), ['Yes', 'No', "Don't know"]);
+  eq(answerOptions(BANK_SEED.find(q => q.id === 'f2'), 'hi').map(o => o.label), ['Lagataar', 'Aata-jaata']);
+  LC5.forEach(l => eq(answerOptions(BANK_SEED.find(q => q.id === 'f2'), l).length, 2));
+  ['f1', 's1', 's2'].forEach(id => eq(answerOptions(BANK_SEED.find(q => q.id === id), 'hi'), []));
+  eq(answerOptions({ id: 'ai1', source: 'ai', text: 'Kya pasina aa raha hai?' }, 'hi'), []);
+  eq(answerOptions(null, 'hi'), []);
+});
+test('A2: plan items carry kind and options', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_FAILED' }]));
+  eq(r.st.plan.find(p => p.id === 'f2').kind, 'choice'); eq(r.st.plan.find(p => p.id === 'f2').options.length, 2); eq(r.st.plan.find(p => p.id === 'f3').kind, 'yesno');
+  const r2 = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: FEVER_LLM }]));
+  eq(r2.st.plan[0].kind, 'yesno');
+  const r3 = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: JSON.stringify({ questions: [{ text: 'Kya pasina aa raha hai?' }] }) }]));
+  eq(r3.st.plan[0].kind, 'open');
+});
+test('A2: tapping a choice stores that exact text', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_FAILED' }, { type: 'UTTERANCE', text: 'Teen din' }, { type: 'TEXT_ENTERED', text: 'Aata-jaata' }]));
+  eq(r.st.answers.f2.quote, 'Aata-jaata'); eq(r.st.answers.f2.status, 'said'); eq(r.st.idx, 2);
+});
+test('A2: readbackOptions', () => {
+  eq(readbackOptions('hi').map(o => o.id), ['confirm', 'change']); eq(readbackOptions('hi').map(o => o.label), ['Haan, sahi hai', 'Badlo']);
+  LC5.forEach(l => readbackOptions(l).forEach(o => ok(o.label, l + o.id)));
+});
+test('A2: addQuestionToBank marks doctor questions yes/no', () => eq(addQuestionToBank(BANK, { topic: 'Fever', text: 'Any rash?' }).find(q => q.id === 'd1').kind, 'yesno'));
+
+// ---------- A3: done screen, released prescription ----------
+test('A3: releasedPrescription needs text, explanation and both consents', () => {
+  const rx = { '3': { text: 'Tab X', explanation: 'for fever', doctorConsent: true, patientConsent: true }, '4': { text: 'Tab X', explanation: '', doctorConsent: true, patientConsent: true } };
+  eq(releasedPrescription(rx, 3).text, 'Tab X'); eq(releasedPrescription(rx, '3').text, 'Tab X');
+  eq(releasedPrescription(rx, 4), null); eq(releasedPrescription(rx, 9), null); eq(releasedPrescription({}, null), null); eq(releasedPrescription(null, 3), null);
+});
+test('A3: done note in 5 languages, spoken at submit before the token', () => {
+  eq(STR.hi.doneNote, 'Aapka note doctor ko bhej diya. Board par apna number dekhiye.'); LC5.forEach(l => ok(STR[l].doneNote, l));
+  const r = run(SUBMIT_EV.concat([{ type: 'SUBMIT' }]));
+  ok(r.said.indexOf(STR.hi.doneNote) >= 0); eq(r.said[r.said.length - 1], 'Aapka token 3 hai.');
+  ok(r.said.indexOf(STR.hi.doneNote) < r.said.length - 1);
+});
+
+// ---------- B4: phase and end-of-speech ----------
+test('B4: phase speaking -> idle -> listening', () => {
+  let st = initPatientState({ id: 'p' }); eq(st.phase, 'idle');
+  let r = patientReduce(st, { type: 'START' }, {}); eq(r.state.phase, 'speaking');
+  r = patientReduce(r.state, { type: 'SPEECH_ENDED' }, {}); eq(r.state.phase, 'idle'); eq(r.effects.length, 0);
+  r = patientReduce(r.state, { type: 'LISTEN_STARTED' }, {}); eq(r.state.phase, 'listening');
+  r = patientReduce(r.state, { type: 'LISTEN_ENDED' }, {}); eq(r.state.phase, 'idle');
+  r = patientReduce(r.state, { type: 'SPEECH_STARTED' }, {}); eq(r.state.phase, 'speaking');
+});
+test('B4: phase events change nothing else', () => {
+  const a = run(startEv).st, b = patientReduce(a, { type: 'LISTEN_STARTED' }, {}).state;
+  eq(b.step, a.step); eq(b.transcript.length, a.transcript.length); eq(b.answers, a.answers);
+});
+test('B4: keep listening 1.5 s after the last speech result', () => eq(ERROR_POLICY.endOfSpeechMs, 1500));
+test('B4: joinSpeechResults joins finals and a trailing interim', () => {
+  eq(joinSpeechResults([{ transcript: 'Pet mein dard', isFinal: true, confidence: 0.9 }, { transcript: ' do din se', isFinal: false }]).text, 'Pet mein dard do din se');
+  eq(joinSpeechResults([{ transcript: 'a', isFinal: true, confidence: 0.9 }, { transcript: 'b', isFinal: true, confidence: 0.6 }]).confidence, 0.6);
+  eq(joinSpeechResults([]).text, '');
+});
+
+// ---------- B5: progress ----------
+test('B5: progress {current,total} from the plan', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: FEVER_LLM }]));
+  eq(progressOf(r.st), { current: 1, total: 3 });
+  const r2 = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: FEVER_LLM }, { type: 'UTTERANCE', text: 'Haan' }]));
+  eq(progressOf(r2.st), { current: 2, total: 3 });
+  eq(progressOf(run(startEv).st), null);
+  const q = r2.fx.filter(f => f.kind === 'question').pop(); eq(q.progress, { current: 2, total: 3 });
+});
+test('B5: "Bas N sawaal aur" once, at the first question, all languages', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: FEVER_LLM }, { type: 'UTTERANCE', text: 'Haan' }, { type: 'UTTERANCE', text: 'Nahi' }]));
+  eq(r.said.filter(t => t === 'Bas 3 sawaal aur.').length, 1);
+  const first = r.said.indexOf('Bas 3 sawaal aur.'); ok(first >= 0 && /thand lagti hai/.test(r.said[first + 1]));
+  LC5.forEach(l => { ok(STR[l].questionsLeft && STR[l].questionsLeft.indexOf('{n}') >= 0, l); });
+  const rt = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: FEVER_LLM }, { type: 'UTTERANCE', text: 'Haan' }, { type: 'UTTERANCE', text: 'Haan' }, { type: 'UTTERANCE', text: 'Haan' }, { type: 'READBACK_CHANGE' }, { type: 'ROW_PICKED', key: 'f3' }]));
+  eq(rt.said.filter(t => t === 'Bas 3 sawaal aur.').length, 1, 're-ask must not repeat the count');
+});
+
+// ---------- B9: escalating no-answer ----------
+const QEV = startEv.concat([{ type: 'UTTERANCE', text: 'bukhar' }, { type: 'LLM_RESULT', raw: FEVER_LLM }]);
+test('B9: 1st silence -> different prompt with tap hint, then the question, text box on', () => {
+  const r = run(QEV.concat([{ type: 'TIMEOUT' }]));
+  const tail = r.said.slice(-2); eq(tail[0], STR.hi.retry2); ok(/thand lagti hai/.test(tail[1])); ok(STR.hi.retry2 !== STR.hi.retry);
+  eq(r.st.textbox, true); eq(r.st.idx, 0);
+});
+test('B9: 2nd silence -> gives up kindly, row not asked, next question', () => {
+  const r = run(QEV.concat([{ type: 'TIMEOUT' }, { type: 'TIMEOUT' }]));
+  ok(r.said.indexOf('Koi baat nahi, doctor aapse poochh lenge.') >= 0); eq(r.st.answers.f3.status, 'not_asked'); eq(r.st.idx, 1); eq(r.st.textbox, false);
+  eq(buildSummary({ ...r.st, submitted: true }, BANK).lines.find(l => l.key === 'f3').status, 'not_asked');
+});
+test('B9: text box never on the language/who/age/sex steps', () => {
+  const evs = [{ type: 'START' }, { type: 'TIMEOUT' }, { type: 'TIMEOUT' }, { type: 'TIMEOUT' }, { type: 'UTTERANCE', text: '...' }];
+  const r = run(evs); eq(r.st.textbox, false); ok(!r.fx.some(f => f.type === 'show_textbox')); eq(r.st.step, 'language');
+  const r2 = run([{ type: 'START' }, { type: 'LANG_CHOSEN', lang: 'hi' }, { type: 'TIMEOUT' }, { type: 'TIMEOUT' }]); eq(r2.st.textbox, false); eq(r2.st.step, 'who');
+});
+test('B9: complaint step: 2nd failure shows text box and the tap-hint line', () => {
+  const r = run(startEv.concat([{ type: 'TIMEOUT' }, { type: 'TIMEOUT' }])); eq(r.st.textbox, true); eq(r.said[r.said.length - 1], STR.hi.retry2);
+});
+test('B9: strings in all languages', () => LC5.forEach(l => { ok(STR[l].retry2, l); ok(STR[l].giveUp, l); ok(STR[l].retry2 !== STR[l].retry, l); }));
+
+// ---------- B10: Badlo -> pick a row ----------
+test('B10: Badlo enters pick-a-row, rows carry keys', () => {
+  const r = run(RB_EV.concat([{ type: 'READBACK_CHANGE' }]));
+  eq(r.st.step, 'pickrow'); ok(r.fx.some(f => f.kind === 'pickrow')); eq(r.said[r.said.length - 1], STR.hi.pickRow);
+  const rb = r.fx.filter(f => f.kind === 'readback').pop(); ok(rb.rows.every(x => x.key));
+});
+test('B10: tapping a row re-asks only that question, then returns to read-back', () => {
+  const r = run(RB_EV.concat([{ type: 'READBACK_CHANGE' }, { type: 'ROW_PICKED', key: 'f3' }]));
+  eq(r.st.step, 'reask'); ok(/thand lagti hai/.test(r.said[r.said.length - 1]));
+  const before = JSON.stringify(run(RB_EV).st.answers);
+  const r2 = run(RB_EV.concat([{ type: 'READBACK_CHANGE' }, { type: 'ROW_PICKED', key: 'f3' }, { type: 'UTTERANCE', text: 'Nahi' }]));
+  eq(r2.st.step, 'readback'); eq(r2.st.answers.f3.status, 'denied'); eq(r2.st.answers.f3.quote, 'Nahi');
+  eq(r2.st.answers.f4, run(RB_EV).st.answers.f4); eq(r2.st.answers.f5, run(RB_EV).st.answers.f5);
+  eq(r2.fx.filter(f => f.type === 'llm').length, run(RB_EV).fx.filter(f => f.type === 'llm').length); eq(r2.st.idx, run(RB_EV).st.idx);
+  const rb = r2.fx.filter(f => f.kind === 'readback').pop(); eq(rb.rows.find(x => x.key === 'f3').line, 'Nahi');
+  ok(verifyQuote('Nahi', r2.st.transcript.map(t => t.text).join(' ')));
+  ok(before.length > 0);
+});
+test('B10: re-ask the complaint row', () => {
+  const r = run(RB_EV.concat([{ type: 'READBACK_CHANGE' }, { type: 'ROW_PICKED', key: 'complaint' }, { type: 'UTTERANCE', text: 'Pet mein dard hai' }]));
+  eq(r.st.step, 'readback'); eq(r.st.complaintText[0], 'Pet mein dard hai'); eq(r.fx.filter(f => f.type === 'llm').length, 1);
+});
+test('B10: a spoken correction still works at read-back and at pick-a-row', () => {
+  eq(run(RB_EV.concat([{ type: 'UTTERANCE', text: 'Nahi, do din se' }])).st.answers.f1.quote, 'do din se');
+  const r = run(RB_EV.concat([{ type: 'READBACK_CHANGE' }, { type: 'UTTERANCE', text: 'Nahi, do din se' }]));
+  eq(r.st.answers.f1.quote, 'do din se'); eq(r.st.step, 'readback');
+});
+test('B10: Haan at pick-a-row goes on to submit; silence in re-ask returns to read-back', () => {
+  eq(run(RB_EV.concat([{ type: 'READBACK_CHANGE' }, { type: 'UTTERANCE', text: 'Haan' }])).st.step, 'submit');
+  const r = run(RB_EV.concat([{ type: 'READBACK_CHANGE' }, { type: 'ROW_PICKED', key: 'f3' }, { type: 'TIMEOUT' }]));
+  eq(r.st.step, 'readback'); eq(r.st.answers.f3.status, 'said');
+});
+test('B10: READBACK_CONFIRM button submits step', () => eq(run(RB_EV.concat([{ type: 'READBACK_CONFIRM' }])).st.step, 'submit'));
+
+// ---------- B11: family cue ----------
+test('B11: family cue before the read-back, only for family', () => {
+  const fam = startEv.slice(0, 2).concat([{ type: 'WHO_CHOSEN', who: 'family' }, { type: 'AGE_CHOSEN', band: null }, { type: 'SEX_CHOSEN', sex: null },
+    { type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: JSON.stringify({ questions: [{ text: 'Kya pasina aa raha hai?' }] }) }, { type: 'UTTERANCE', text: 'Haan' }]);
+  const r = run(fam), i = r.said.indexOf('Aap unki taraf se bata rahe hain.'); ok(i >= 0);
+  eq(r.fx.filter(f => f.type === 'speak')[i + 1].kind, 'readback');
+  eq(run(RB_EV).said.indexOf('Aap unki taraf se bata rahe hain.'), -1);
+  LC5.forEach(l => ok(STR[l].familyCue, l));
+});
+
+// ---------- C14: age band and sex ----------
+test('C14: age and sex steps after who, both skippable', () => {
+  let r = run(startEv.slice(0, 3)); eq(r.st.step, 'age'); eq(r.said[r.said.length - 1], 'Patient ki umar kitni hai?');
+  r = run(startEv.slice(0, 3).concat([{ type: 'AGE_CHOSEN', band: 'a41_60' }])); eq(r.st.step, 'sex'); eq(r.st.age, 'a41_60');
+  r = run(startEv.slice(0, 3).concat([{ type: 'AGE_CHOSEN', band: 'a41_60' }, { type: 'SEX_CHOSEN', sex: 'M' }])); eq(r.st.step, 'complaint'); eq(r.st.sex, 'M'); eq(r.st.age, 'a41_60');
+  r = run(startEv); eq(r.st.age, null); eq(r.st.sex, null); eq(r.st.step, 'complaint'); eq(r.said[r.said.length - 1], 'Apni takleef bataiye.');
+});
+test('C14: bands and sexes are data in all languages', () => {
+  eq(AGE_BANDS.map(b => b.label), ['<5', '5–17', '18–40', '41–60', '60+']);
+  eq(SEX_OPTIONS.map(o => o.id), ['M', 'F', 'O']);
+  LC5.forEach(l => { ok(STR[l].agePrompt && STR[l].sexPrompt && STR[l].skip, l); SEX_OPTIONS.forEach(o => ok(o.label[l], l + o.id)); });
+});
+test('C14: spoken age and sex', () => {
+  eq(parseAgeBand('main 45 saal ka hoon'), 'a41_60'); eq(parseAgeBand('3'), 'u5'); eq(parseAgeBand('12 saal'), 'a5_17'); eq(parseAgeBand('25'), 'a18_40');
+  eq(parseAgeBand('72'), 'a60p'); eq(parseAgeBand('४५'), 'a41_60'); eq(parseAgeBand('pata nahi'), null); eq(parseAgeBand('chhodiye'), null);
+  eq(parseSex('purush'), 'M'); eq(parseSex('female'), 'F'); eq(parseSex('mahila hain'), 'F'); eq(parseSex('skip'), null); eq(parseSex('kuch bhi'), undefined);
+  const r = run(startEv.slice(0, 3).concat([{ type: 'UTTERANCE', text: '45 saal' }, { type: 'UTTERANCE', text: 'purush' }]));
+  eq(r.st.age, 'a41_60'); eq(r.st.sex, 'M'); eq(r.st.step, 'complaint');
+  const r2 = run(startEv.slice(0, 3).concat([{ type: 'UTTERANCE', text: 'umm' }])); eq(r2.st.step, 'age');
+  const r3 = run(startEv.slice(0, 3).concat([{ type: 'TIMEOUT' }, { type: 'TIMEOUT' }])); eq(r3.st.step, 'complaint'); eq(r3.st.age, null);
+});
+test('C14: age/sex shown on queue, summary and nurse alert', () => {
+  const pt = P('a', 5, { age: 'a41_60', sex: 'M', flags: [{ phraseId: 'chest', label: 'Chest pain', quote: 'q' }] });
+  eq(ageSexLabel(pt), '41–60 · M'); eq(ageSexLabel({ age: 'u5', sex: 'O' }), '<5 · Other'); eq(ageSexLabel({ age: null, sex: 'F' }), 'F'); eq(ageSexLabel({}), '');
+  eq(buildDoctorQueue([pt])[0].ageSex, '41–60 · M'); eq(buildSummary(pt, BANK).ageSex, '41–60 · M'); eq(buildNurseAlerts([pt], [])[0].ageSex, '41–60 · M');
+});
+
+// ---------- C15: waiting time, display only ----------
+test('C15: submittedAt stored at submit', () => {
+  const r = run(SUBMIT_EV.concat([{ type: 'SUBMIT' }]), { bank: BANK, phrases: RED_FLAG_SEEDS, nextToken: 3, now: () => 1000 }); eq(r.st.submittedAt, 1000);
+  ok(run(SUBMIT_EV).st.submittedAt === null);
+});
+test('C15: waiting minutes on queue rows and nurse card', () => {
+  const now = 10 * 60000, pt = P('a', 1, { submittedAt: now - 12 * 60000 - 5000 });
+  eq(waitingMinutes(pt.submittedAt, now), 12); eq(waitingMinutes(null, now), null); eq(waitingMinutes(now + 5000, now), 0);
+  eq(buildDoctorQueue([pt], now)[0].waitingMin, 12);
+  eq(buildNurseAlerts([{ ...pt, flags: [{ phraseId: 'chest', label: 'Chest pain', quote: 'q' }] }], [], now)[0].waitingMin, 12);
+});
+test('C15: queue order stays by token whatever the waiting time', () => {
+  const now = 100 * 60000;
+  const q = buildDoctorQueue([P('c', 3, { submittedAt: now - 90 * 60000 }), P('a', 1, { submittedAt: now - 1 * 60000 }), P('b', 2, { submittedAt: now - 30 * 60000, flags: [{ phraseId: 'chest', quote: 'x' }] })], now);
+  eq(q.map(x => x.token), [1, 2, 3]); eq(q.map(x => x.waitingMin), [1, 30, 90]);
+});
+
+// ---------- C13: summary gaps, chips ----------
+test('C13: gaps strip data, rows keep the doctor\'s order', () => {
+  const pt = P('a', 1, { lang: 'hi', transcript: [{ text: 'haan raat ko' }, { text: 'pata nahi' }],
+    plan: [{ id: 'f3' }, { id: 'f4' }, { id: 'f5' }, { id: 'f6' }],
+    answers: { f3: { status: 'said', quote: 'haan raat ko' }, f4: { status: 'dont_know', quote: 'pata nahi' }, f5: { status: 'not_asked' }, f6: { status: 'said', quote: 'invented words' } } });
+  const s = buildSummary(pt, BANK);
+  eq(s.lines.map(l => l.key), ['f3', 'f4', 'f5', 'f6']);
+  eq(s.gaps, { notAsked: ['f5'], dontKnow: ['f4'], needsCheck: ['f6'] });
+  eq(buildSummary(P('b', 2), BANK).gaps, { notAsked: [], dontKnow: [], needsCheck: [] });
+});
+test('C13: "said" needs no chip; denied is distinct', () => {
+  const pt = P('a', 1, { transcript: [{ text: 'haan' }, { text: 'nahi' }], answers: { f3: { status: 'said', quote: 'haan' }, f4: { status: 'denied', quote: 'nahi' } } });
+  const s = buildSummary(pt, BANK), c = k => s.lines.find(l => l.key === k).chip;
+  eq(c('f3'), ''); eq(c('f4'), 'Denied');
+});
+
+// ---------- C17: patient's own questions at the top ----------
+test('C17: savedForDoctor exposed for the top of the summary', () => {
+  eq(buildSummary(P('a', 1, { savedForDoctor: ['Yeh dawai kab tak?'] }), BANK).asked, ['Yeh dawai kab tak?']);
+  eq(buildSummary(P('a', 1), BANK).asked, []);
+});
+
+// ---------- C16: nurse card ----------
+test('C16: alert lists matched labels, unique, in order', () => {
+  const pt = P('a', 3, { flags: [{ phraseId: 'chest', label: 'Chest pain', quote: 'q1' }, { phraseId: 'breath', label: 'Breathlessness', quote: 'q1' }, { phraseId: 'chest', label: 'Chest pain', quote: 'q2' }] });
+  const a = buildNurseAlerts([pt], [])[0]; eq(a.matched, ['Chest pain', 'Breathlessness']); eq(a.matchedText, 'Matched: Chest pain + Breathlessness');
+});
+test('C16: real utterance gives matched labels', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'Papa ko seene mein dard hai, saans phool rahi hai' }]));
+  eq(buildNurseAlerts([{ ...r.st, submitted: true, token: 1 }], [])[0].matchedText, 'Matched: Chest pain + Breathlessness');
+});
+test('C16: unsure-only alerts are marked unsure and still alert', () => {
+  const alertFor = text => { const r = run(startEv.concat([{ type: 'UTTERANCE', text }])); return buildNurseAlerts([{ ...r.st, submitted: true, token: 1 }], []); };
+  const a = alertFor('shayad seene mein dard nahi hai'); eq(a.length, 1); eq(a[0].unsure, true);
+  const b = alertFor('pata nahi seene mein dard hai ya nahi'); eq(b.length, 1); eq(b[0].unsure, true);
+  const c = alertFor('seene mein dard hai'); eq(c.length, 1); eq(c[0].unsure, false);
+  const d = run(startEv.concat([{ type: 'UTTERANCE', text: 'seene mein dard hai' }, { type: 'UTTERANCE', text: 'shayad saans nahi aa rahi' }]));
+  eq(buildNurseAlerts([{ ...d.st, submitted: true, token: 1 }], [])[0].unsure, false);
+});
+test('C16: action names kept, each with a one-line hint', () => {
+  eq(NURSE_ACTIONS, ['see_earlier', 'keep_in_queue', 'send_to_emergency']);
+  eq(NURSE_ACTION_INFO.see_earlier.label, 'See earlier'); eq(NURSE_ACTION_INFO.keep_in_queue.label, 'Keep in queue'); eq(NURSE_ACTION_INFO.send_to_emergency.label, 'Send to emergency');
+  NURSE_ACTIONS.forEach(a => { ok(NURSE_ACTION_INFO[a].hint && NURSE_ACTION_INFO[a].hint.indexOf('\n') < 0, a); });
+  const a = buildNurseAlerts([P('a', 3, { flags: [{ phraseId: 'chest', label: 'Chest pain', quote: 'q' }] })], [])[0];
+  eq(a.actionInfo.map(x => x.id), NURSE_ACTIONS);
+});
+
+// ---------- no flag to the patient, no reorder, new strings ----------
+test('v2: patient never hears a flag; new lines hold no diagnosis words', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'seene mein dard hai' }, { type: 'LLM_FAILED' }, { type: 'TIMEOUT' }, { type: 'TIMEOUT' }]));
+  const s = r.said.join(' ').toLowerCase(); ok(s.indexOf('emergency') < 0 && s.indexOf('flag') < 0 && s.indexOf('diagnos') < 0);
+});
+test('v2: demo stomach patient is 41-60 M, others scripted', () => {
+  eq(DEMO_SCRIPTS[1].age, 'a41_60'); eq(DEMO_SCRIPTS[1].sex, 'M');
+  const r = playDemo(DEMO_SCRIPTS[1], true, { tokenCounter: 0 }); eq(r.st.age, 'a41_60'); eq(r.st.sex, 'M'); eq(ageSexLabel(r.st), '41–60 · M');
+  DEMO_SCRIPTS.forEach(sc => { const rr = playDemo(sc, true, { tokenCounter: 0 }); eq(rr.st.submitted, true); });
+});
 
 print('PASS ' + __pass + '  FAIL ' + __fail);
 if (__fail) throw new Error('tests failed');

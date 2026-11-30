@@ -61,6 +61,13 @@ const LABELS = {
   x2: T('Sugar / BP', 'मधुमेह / रक्तदाब', 'షుగర్ / బీపీ', 'ডায়াবেটিস / প্রেসার', 'Diabetes / BP'),
 };
 
+// ---- Question kinds: 'yesno' (Haan / Nahi / Pata nahi buttons), 'choice' (its own option buttons), 'open' (speak or type only). ----
+const KINDS = { f1: 'open', f2: 'choice', s1: 'open', s2: 'open' };
+const OPTIONS = {
+  f2: [{ id: 'continuous', label: T('Lagataar', 'सतत', 'ఎప్పుడూ ఉంటుంది', 'সারাক্ষণ', 'Continuous') },
+    { id: 'on_off', label: T('Aata-jaata', 'येतो-जातो', 'వచ్చి పోతుంది', 'আসে-যায়', 'Comes and goes') }],
+};
+
 export const BANK_SEED = [
   { id: 'f1', topic: 'Fever', source: 'seed', status: 'approved',
     text: T('{S} bukhar kab se hai?', '{S} ताप कधीपासून आहे?', '{S} జ్వరం ఎప్పటి నుండి ఉంది?', '{S} জ্বর কত দিন ধরে?', 'Since when have {S} had the fever?'),
@@ -104,7 +111,7 @@ export const BANK_SEED = [
   { id: 'x2', topic: 'General', source: 'seed', status: 'proposed',
     text: T('Sugar ya BP ki bimari hai?', 'मधुमेह किंवा रक्तदाब आहे का?', 'షుగర్ లేదా బీపీ ఉందా?', 'ডায়াবেটিস বা প্রেসার আছে কি?', 'Any diabetes or blood pressure?'),
     simple: { hi: 'Sugar ya BP ki dawai chalti hai?' } },
-].map(q => ({ ...q, label: LABELS[q.id] }));
+].map(q => ({ ...q, label: LABELS[q.id], kind: KINDS[q.id] || 'yesno', ...(OPTIONS[q.id] ? { options: OPTIONS[q.id] } : {}) }));
 
 // ---- UI strings (spoken and shown). Hindi is Roman script as in the product spec. ----
 export const STR = {
@@ -121,6 +128,11 @@ export const STR = {
     doctorSaid: 'Doctor ne kaha:', doctorWrote: 'Doctor ne likha:', askDoctor: 'Yeh doctor se poochhiye.',
     thinking: 'Ek minute...', typeHere: 'Yahan likhiye', send: 'Bhejiye', listen: 'Suniye', ask: 'Poochiye', speak: 'Bolna hai',
     askMedQ: 'Apna sawal boliye.', noRx: 'Abhi koi parcha nahi hai.', enterToken: 'Apna token number likhiye',
+    agePrompt: 'Patient ki umar kitni hai?', sexPrompt: 'Patient purush hain ya mahila?', skip: 'Chhodiye',
+    questionsLeft: 'Bas {n} sawaal aur.', retry2: 'Aawaaz saaf nahi aayi. Phir se boliye, ya neeche button dabaiye.', giveUp: 'Koi baat nahi, doctor aapse poochh lenge.',
+    eraseConfirm: 'Sab mita dein?', restart: 'Phir se shuru karein', doneNote: 'Aapka note doctor ko bhej diya. Board par apna number dekhiye.',
+    familyCue: 'Aap unki taraf se bata rahe hain.', rbConfirm: 'Haan, sahi hai', rbChange: 'Badlo', pickRow: 'Kaunsi line badalni hai? Use dabaiye.',
+    nabzSpeaking: 'Nabz bol raha hai', nowSpeak: 'Ab boliye',
   },
   mr: {
     complaintLabel: 'त्रास', noVoice: 'या डिव्हाइसवर या भाषेचा आवाज उपलब्ध नाही. कृपया स्क्रीन वाचा.',
@@ -135,6 +147,11 @@ export const STR = {
     doctorSaid: 'डॉक्टर म्हणाले:', doctorWrote: 'डॉक्टरांनी लिहिले:', askDoctor: 'हे डॉक्टरांना विचारा.',
     thinking: 'एक मिनिट...', typeHere: 'येथे लिहा', send: 'पाठवा', listen: 'ऐका', ask: 'विचारा', speak: 'बोलायचे आहे',
     askMedQ: 'तुमचा प्रश्न बोला.', noRx: 'अजून चिठ्ठी नाही.', enterToken: 'तुमचा टोकन क्रमांक लिहा',
+    agePrompt: 'रुग्णाचे वय किती आहे?', sexPrompt: 'रुग्ण पुरुष आहे की स्त्री?', skip: 'वगळा',
+    questionsLeft: 'फक्त {n} प्रश्न बाकी.', retry2: 'आवाज नीट आला नाही. पुन्हा बोला, किंवा खाली बटण दाबा.', giveUp: 'काही हरकत नाही, डॉक्टर तुम्हाला विचारतील.',
+    eraseConfirm: 'सर्व काढून टाकू का?', restart: 'पुन्हा सुरू करा', doneNote: 'तुमची नोंद डॉक्टरांना पाठवली आहे. बोर्डवर तुमचा नंबर पहा.',
+    familyCue: 'तुम्ही त्यांच्या वतीने सांगत आहात.', rbConfirm: 'होय, बरोबर आहे', rbChange: 'बदला', pickRow: 'कोणती ओळ बदलायची? ती दाबा.',
+    nabzSpeaking: 'नबज बोलत आहे', nowSpeak: 'आता बोला',
   },
   te: {
     complaintLabel: 'ఇబ్బంది', noVoice: 'ఈ పరికరంలో ఈ భాషకు వాయిస్ లేదు. దయచేసి స్క్రీన్ చదవండి.',
@@ -149,6 +166,11 @@ export const STR = {
     doctorSaid: 'డాక్టర్ చెప్పారు:', doctorWrote: 'డాక్టర్ రాశారు:', askDoctor: 'ఇది డాక్టర్‌ను అడగండి.',
     thinking: 'ఒక్క నిమిషం...', typeHere: 'ఇక్కడ రాయండి', send: 'పంపండి', listen: 'వినండి', ask: 'అడగండి', speak: 'మాట్లాడండి',
     askMedQ: 'మీ ప్రశ్న చెప్పండి.', noRx: 'ఇంకా చీటీ లేదు.', enterToken: 'మీ టోకెన్ నంబర్ రాయండి',
+    agePrompt: 'రోగి వయసు ఎంత?', sexPrompt: 'రోగి పురుషుడా, స్త్రీనా?', skip: 'వదిలేయండి',
+    questionsLeft: 'ఇంకా {n} ప్రశ్నలు మాత్రమే.', retry2: 'శబ్దం స్పష్టంగా రాలేదు. మళ్ళీ చెప్పండి, లేదా కింద బటన్ నొక్కండి.', giveUp: 'పర్వాలేదు, డాక్టర్ మిమ్మల్ని అడుగుతారు.',
+    eraseConfirm: 'అంతా తొలగించమంటారా?', restart: 'మళ్ళీ మొదలుపెట్టండి', doneNote: 'మీ నోట్ డాక్టర్‌కు పంపాం. బోర్డులో మీ నంబర్ చూడండి.',
+    familyCue: 'మీరు వారి తరపున చెబుతున్నారు.', rbConfirm: 'అవును, సరైనదే', rbChange: 'మార్చండి', pickRow: 'ఏ వరుస మార్చాలి? దాన్ని నొక్కండి.',
+    nabzSpeaking: 'నబ్జ్ మాట్లాడుతోంది', nowSpeak: 'ఇప్పుడు చెప్పండి',
   },
   bn: {
     complaintLabel: 'সমস্যা', noVoice: 'এই ডিভাইসে এই ভাষার ভয়েস নেই। অনুগ্রহ করে স্ক্রিন পড়ুন।',
@@ -163,6 +185,11 @@ export const STR = {
     doctorSaid: 'ডাক্তার বলেছেন:', doctorWrote: 'ডাক্তার লিখেছেন:', askDoctor: 'এটা ডাক্তারকে জিজ্ঞাসা করুন।',
     thinking: 'এক মিনিট...', typeHere: 'এখানে লিখুন', send: 'পাঠান', listen: 'শুনুন', ask: 'জিজ্ঞাসা করুন', speak: 'বলুন',
     askMedQ: 'আপনার প্রশ্ন বলুন।', noRx: 'এখনও প্রেসক্রিপশন নেই।', enterToken: 'আপনার টোকেন নম্বর লিখুন',
+    agePrompt: 'রোগীর বয়স কত?', sexPrompt: 'রোগী পুরুষ না মহিলা?', skip: 'এড়িয়ে যান',
+    questionsLeft: 'আর মাত্র {n}টি প্রশ্ন।', retry2: 'আওয়াজ স্পষ্ট শোনা যায়নি। আবার বলুন, বা নিচের বোতাম চাপুন।', giveUp: 'কোনো ব্যাপার না, ডাক্তার আপনাকে জিজ্ঞাসা করবেন।',
+    eraseConfirm: 'সব মুছে ফেলব?', restart: 'আবার শুরু করুন', doneNote: 'আপনার নোট ডাক্তারকে পাঠানো হয়েছে। বোর্ডে আপনার নম্বর দেখুন।',
+    familyCue: 'আপনি ওনার হয়ে বলছেন।', rbConfirm: 'হ্যাঁ, ঠিক আছে', rbChange: 'বদলান', pickRow: 'কোন লাইন বদলাবেন? সেটি চাপুন।',
+    nabzSpeaking: 'নবজ বলছে', nowSpeak: 'এখন বলুন',
   },
   en: {
     complaintLabel: 'Problem', noVoice: 'No voice for this language on this device. Please read the screen.',
@@ -177,8 +204,23 @@ export const STR = {
     doctorSaid: 'Doctor said:', doctorWrote: 'Doctor wrote:', askDoctor: 'Please ask the doctor this.',
     thinking: 'One moment...', typeHere: 'Type here', send: 'Send', listen: 'Listen', ask: 'Ask', speak: 'Speak',
     askMedQ: 'Say your question.', noRx: 'No prescription yet.', enterToken: 'Enter your token number',
+    agePrompt: 'How old is the patient?', sexPrompt: 'Is the patient male or female?', skip: 'Skip',
+    questionsLeft: 'Just {n} more to go.', retry2: 'I could not hear that clearly. Please say it again, or tap a button below.', giveUp: 'No problem, the doctor will ask you.',
+    eraseConfirm: 'Delete everything?', restart: 'Start again', doneNote: 'Your note has been sent to the doctor. Look at the board for your number.',
+    familyCue: 'You are speaking on their behalf.', rbConfirm: 'Yes, that is right', rbChange: 'Change', pickRow: 'Which line do you want to change? Tap it.',
+    nabzSpeaking: 'Nabz is speaking', nowSpeak: 'Speak now',
   },
 };
+
+// ---- Age bands and sex (optional patient step). ids are stored; labels are what the doctor and nurse see. ----
+export const AGE_BANDS = [
+  { id: 'u5', label: '<5' }, { id: 'a5_17', label: '5\u201317' }, { id: 'a18_40', label: '18\u201340' }, { id: 'a41_60', label: '41\u201360' }, { id: 'a60p', label: '60+' },
+];
+export const SEX_OPTIONS = [
+  { id: 'M', short: 'M', label: T('Purush', 'पुरुष', 'పురుషుడు', 'পুরুষ', 'Male') },
+  { id: 'F', short: 'F', label: T('Mahila', 'स्त्री', 'స్త్రీ', 'মহিলা', 'Female') },
+  { id: 'O', short: 'Other', label: T('Anya', 'इतर', 'ఇతర', 'অন্য', 'Other') },
+];
 
 // ---- Language-detection marker words (Roman and native scripts). ----
 export const LANG_MARKERS = {
@@ -234,15 +276,15 @@ export const NUMBER_WORD_HINTS = [];
 // ---- Demo: three patients played aloud as backup. utterances = what the patient says after language/who
 // are tapped (complaint, then one answer per planned question, then the read-back reply). llm = canned extractor output. ----
 export const DEMO_SCRIPTS = [
-  { title: 'Fever patient', lang: 'hi', who: 'self',
+  { title: 'Fever patient', lang: 'hi', who: 'self', age: null, sex: null,
     utterances: ['Teen din se bukhar hai, kabhi aata hai kabhi jaata hai.', 'Haan, raat ko thand lagti hai.', 'Thoda sa.', 'Nahi.', 'Pata nahi, mummy ne di thi.', 'Haan, sahi hai.'],
     llm: { complaints: ['bukhar 3 din se'], answered: [{ bankId: 'f1', status: 'said', quote: 'Teen din se' }, { bankId: 'f2', status: 'said', quote: 'kabhi aata hai kabhi jaata hai' }],
       questions: [{ bankId: 'f3' }, { bankId: 'f4' }, { bankId: 'f5' }, { bankId: 'f6' }] } },
-  { title: 'Stomach pain, no red flag', lang: 'hi', who: 'self',
+  { title: 'Stomach pain, no red flag', lang: 'hi', who: 'self', age: 'a41_60', sex: 'M',
     utterances: ['Pet mein dard hai, do din se. Khoon nahi aaya.', 'Naabhi ke upar.', 'Haan, khane ke baad.', 'Ek baar.', 'Haan, Brufen li thi.', 'Haan, sahi hai.'],
     llm: { complaints: ['pet dard 2 din se'], answered: [{ bankId: 's2', status: 'said', quote: 'do din se' }, { bankId: 's5', status: 'denied', quote: 'Khoon nahi aaya' }],
       questions: [{ bankId: 's1' }, { bankId: 's3' }, { bankId: 's4' }, { bankId: 's6' }] } },
-  { title: 'Family member, red flag', lang: 'hi', who: 'family',
+  { title: 'Family member, red flag', lang: 'hi', who: 'family', age: 'a60p', sex: 'M',
     utterances: ['Mere papa ko seene mein dard hai, aur saans phool rahi hai.', 'Haan, bahut.', 'Haan, sahi hai.'],
     llm: { complaints: ['seene mein dard', 'saans phoolna'], answered: [], questions: [{ text: 'Kya pasina aa raha hai?' }] } },
 ];
@@ -268,6 +310,9 @@ export const HI_SPOKEN = {
   teen: 'तीन', tha: 'था', thand: 'ठंड', the: 'थे', thi: 'थी', thoda: 'थोड़ा', toh: 'तो', token: 'टोकन', ulti: 'उल्टी', unhe: 'उन्हें', unki: 'उनकी', unko: 'उनको',
   upar: 'ऊपर', utaarne: 'उतारने', utre: 'उतरे', wapas: 'वापस', ya: 'या', yahan: 'यहाँ', yeh: 'यह',
   is: 'इस', device: 'डिवाइस', par: 'पर', awaaz: 'आवाज़', kripya: 'कृपया', screen: 'स्क्रीन', padhiye: 'पढ़िए', tarika: 'तरीका', ka: 'का',
+  umar: 'उम्र', kitni: 'कितनी', purush: 'पुरुष', mahila: 'महिला', anya: 'अन्य', chhodiye: 'छोड़िए', bas: 'बस', sawaal: 'सवाल', aawaaz: 'आवाज़', saaf: 'साफ़',
+  aayi: 'आई', neeche: 'नीचे', button: 'बटन', dabaiye: 'दबाइए', aapse: 'आपसे', poochh: 'पूछ', lenge: 'लेंगे', mita: 'मिटा', dein: 'दें', shuru: 'शुरू',
+  bhej: 'भेज', board: 'बोर्ड', dekhiye: 'देखिए', taraf: 'तरफ़', bata: 'बता', badlo: 'बदलो', line: 'लाइन', badalni: 'बदलनी', use: 'उसे', nabz: 'नब्ज़', ab: 'अब',
   hindi: 'हिंदी', marathi: 'मराठी', telugu: 'तेलुगु', bengali: 'बंगाली', english: 'इंग्लिश',
 };
 

@@ -1,7 +1,7 @@
 // Pure logic for Nabz. Imports only from data.js. No DOM, no network, no storage.
 import { HI_SPOKEN,
   LANGS, RED_FLAG_SEEDS, NEGATORS, UNSURE_MARKERS, CLAUSE_WORDS, FILLER_WORDS, STR, LANG_MARKERS, SCRIPT_LANG,
-  YES_WORDS, NO_WORDS, DONT_KNOW, NOT_UNDERSTOOD, DIAGNOSIS_REQUESTS, WHY_WORDS, HOW_WORDS, KNOWN_MEDICINES, FILLER_ANSWER, YNK,
+  YES_WORDS, NO_WORDS, DONT_KNOW, NOT_UNDERSTOOD, DIAGNOSIS_REQUESTS, WHY_WORDS, HOW_WORDS, KNOWN_MEDICINES, FILLER_ANSWER, YNK, AGE_BANDS, SEX_OPTIONS,
 } from './data.js';
 
 // =====================================================================
@@ -17,8 +17,14 @@ export const ERROR_POLICY = {
   llmRetries: 1, llmTimeoutMs: 20000,
   maxQuestions: 6,
   maxRecordMs: 20000,
+  endOfSpeechMs: 1500,      // keep listening this long after the last speech result (slow, elderly speakers)
 };
 export const NURSE_ACTIONS = ['see_earlier', 'keep_in_queue', 'send_to_emergency'];
+export const NURSE_ACTION_INFO = {
+  see_earlier: { label: 'See earlier', hint: 'Call this patient before their turn.' },
+  keep_in_queue: { label: 'Keep in queue', hint: 'Checked, safe to wait in token order.' },
+  send_to_emergency: { label: 'Send to emergency', hint: 'Take this patient out of the OPD queue to emergency care.' },
+};
 
 // =====================================================================
 // Text helpers
@@ -41,6 +47,11 @@ function phraseIn(tokens, phrase) { // contiguous exact match of a (multi-word) 
   return -1;
 }
 function hasPhrase(text, list) { const t = words(text); return list.some(p => phraseIn(t, p) >= 0); }
+// Web Speech with continuous=true returns many results: join them (finals plus a trailing interim) into one utterance.
+export function joinSpeechResults(list) {
+  const parts = (list || []).filter(r => r && String(r.transcript || '').trim()), confs = parts.map(r => r.confidence).filter(c => typeof c === 'number' && c > 0);
+  return { text: parts.map(r => String(r.transcript).trim()).join(' ').replace(/\s+/g, ' ').trim(), confidence: confs.length ? Math.min(...confs) : undefined };
+}
 
 // =====================================================================
 // RED FLAGS  (code only; runs on every utterance before any LLM call)
@@ -151,6 +162,51 @@ export function simplerQuestion(q, lang, who) {
   return (STR[lang] || STR.hi).simplerLead + ' ' + (s || questionText(q, lang, who));
 }
 function baseText(q) { return questionText(q, 'en', 'self'); }
+// ---- Question kinds: 'yesno' | 'choice' | 'open'. Unknown AI questions are open (no buttons that could nudge an answer). ----
+export function questionKind(q) { return q && q.kind ? q.kind : (q && (q.source === 'ai' || q.tag === 'AI-suggested') ? 'open' : 'yesno'); }
+const planItem = q => ({ id: q.id, bankId: q.id, text: q.text, simple: q.simple, tag: null, source: 'bank', kind: questionKind(q), ...(q.options ? { options: q.options } : {}) });
+// The answer buttons for a question: data only, the UI draws them. text = what is sent as the patient's answer.
+export function answerOptions(question, lang) {
+  if (!question) return [];
+  const kind = questionKind(question);
+  if (kind === 'yesno') { const y = YNK[lang] || YNK.hi; return [['yes', y[0]], ['no', y[1]], ['dont_know', y[2]]].map(([id, label]) => ({ id, label, text: label })); }
+  if (kind === 'choice') return (question.options || []).map(o => { const label = o.label[lang] || o.label.en || o.label.hi; return { id: o.id, label, text: label }; });
+  return [];
+}
+export function readbackOptions(lang) { const F = STR[lang] || STR.hi; return [{ id: 'confirm', label: F.rbConfirm }, { id: 'change', label: F.rbChange }]; }
+// A prescription is only visible to the patient once the doctor has released it for this token.
+export function releasedPrescription(rx, token) {
+  if (!rx || token == null) return null;
+  const r = rx[String(token)];
+  return r && canReleasePrescription(r).ok ? r : null;
+}
+export function progressOf(st) { return st && st.step === 'questions' && st.plan.length ? { current: Math.min(st.idx + 1, st.plan.length), total: st.plan.length } : null; }
+
+// ---- Optional age band and sex ----
+const SKIP_WORDS = ['skip', 'chhodiye', 'chhodo', 'chhod', 'chodo', 'pass', 'वगळा', 'छोड़िए', 'छोड़ो', 'వదిలేయండి', 'এড়িয়ে'];
+export function parseAgeBand(text) {
+  const t = words(text);
+  if (t.some(w => SKIP_WORDS.indexOf(w) >= 0) || hasPhrase(text, DONT_KNOW)) return null;
+  const m = digitsToAscii(text).match(/\d+/);
+  if (!m) return undefined;
+  const n = Number(m[0]);
+  if (n > 120) return undefined;
+  return n < 5 ? 'u5' : n <= 17 ? 'a5_17' : n <= 40 ? 'a18_40' : n <= 60 ? 'a41_60' : 'a60p';
+}
+const SEX_WORDS = { M: ['m', 'male', 'man', 'boy', 'purush', 'mard', 'aadmi', 'ladka', 'पुरुष', 'పురుషుడు', 'পুরুষ'],
+  F: ['f', 'female', 'woman', 'girl', 'mahila', 'aurat', 'stri', 'ladki', 'स्त्री', 'महिला', 'స్త్రీ', 'মহিলা', 'মেয়ে'],
+  O: ['other', 'anya', 'itar', 'इतर', 'अन्य', 'ఇతర', 'অন্য'] };
+export function parseSex(text) {
+  const t = words(text);
+  if (t.some(w => SKIP_WORDS.indexOf(w) >= 0)) return null;
+  const hit = Object.keys(SEX_WORDS).find(k => t.some(w => SEX_WORDS[k].indexOf(w) >= 0));
+  return hit || undefined;
+}
+export function ageSexLabel(p) {
+  const a = AGE_BANDS.find(b => b.id === (p && p.age)), s = SEX_OPTIONS.find(o => o.id === (p && p.sex));
+  return [a && a.label, s && s.short].filter(Boolean).join(' \u00b7 ');
+}
+export function waitingMinutes(submittedAt, now) { return submittedAt == null ? null : Math.max(0, Math.floor(((now != null ? now : Date.now()) - submittedAt) / 60000)); }
 
 // =====================================================================
 // LLM request / guard / question plan
@@ -222,8 +278,8 @@ export function buildQuestionPlan(bank, guarded, max) {
     const fb = fallbackPlan(bank, Array.from(answered), limit);
     return fb;
   }
-  const items = bank.filter(q => ids.indexOf(q.id) >= 0).map(q => ({ id: q.id, bankId: q.id, text: q.text, simple: q.simple, tag: null, source: 'bank' }));
-  invented.forEach((q, i) => items.push({ id: 'ai' + (i + 1), bankId: null, text: q.text, tag: 'AI-suggested', source: 'ai' }));
+  const items = bank.filter(q => ids.indexOf(q.id) >= 0).map(planItem);
+  invented.forEach((q, i) => items.push({ id: 'ai' + (i + 1), bankId: null, text: q.text, tag: 'AI-suggested', source: 'ai', kind: 'open' }));
   return items.slice(0, limit);
 }
 // Which question-bank topic does the complaint mention? (keywords only; null if unclear)
@@ -237,8 +293,7 @@ export function fallbackPlan(bank, answeredIds, max, topic) {
   const done = new Set(answeredIds || []);
   let pool = bank.filter(q => q.status === 'approved' && !done.has(q.id));
   if (topic && pool.some(q => q.topic === topic)) pool = pool.filter(q => q.topic === topic);
-  return pool.slice(0, max || ERROR_POLICY.maxQuestions)
-    .map(q => ({ id: q.id, bankId: q.id, text: q.text, simple: q.simple, tag: null, source: 'bank' }));
+  return pool.slice(0, max || ERROR_POLICY.maxQuestions).map(planItem);
 }
 // No-LLM extraction: bank questions the complaint already answers. Every quote is an exact substring of the text.
 const DUR_RE = /\b(?:ek|do|teen|char|chaar|paanch|panch|chhe|saat|aath|nau|das|\d+)\s+(?:din|dino|hafte|hafta|mahine|mahina)\s+se\b/i;
@@ -376,7 +431,7 @@ export function parseDoctorQuestion(utterance) {
 }
 export function addQuestionToBank(bank, p) {
   const n = bank.filter(q => /^d\d+$/.test(q.id)).length + 1;
-  const item = { id: 'd' + n, topic: p.topic, source: 'doctor', status: 'pending', text: p.text };
+  const item = { id: 'd' + n, topic: p.topic, source: 'doctor', status: 'pending', text: p.text, kind: 'yesno' };
   let at = -1; bank.forEach((q, i) => { if (q.topic === p.topic) at = i; });
   const out = bank.slice(); out.splice(at < 0 ? out.length : at + 1, 0, item); return out;
 }
@@ -387,11 +442,13 @@ export function rejectProposed(bank, id) { return bank.filter(q => !(q.id === id
 // =====================================================================
 // VIEWS: doctor queue + summary, nurse alerts
 // =====================================================================
-export function buildDoctorQueue(patients) {
+// Order is by token, always. waitingMin is for display only and is never used to sort.
+export function buildDoctorQueue(patients, now) {
   return (patients || []).filter(p => p.submitted).slice().sort((a, b) => a.token - b.token)
-    .map(p => ({ id: p.id, token: p.token, flagged: !!(p.flags && p.flags.length), seen: !!p.seen }));
+    .map(p => ({ id: p.id, token: p.token, flagged: !!(p.flags && p.flags.length), seen: !!p.seen, ageSex: ageSexLabel(p), waitingMin: waitingMinutes(p.submittedAt, now) }));
 }
 function transcriptText(p) { return (p.transcript || []).map(t => (t && t.text != null ? t.text : t)).join('\n'); }
+const CHIPS = { denied: 'Denied', dont_know: "Don't know", not_asked: 'Not asked' }; // a plain answer (said) needs no label
 export function buildSummary(patient, bank) {
   const tx = transcriptText(patient), answers = patient.answers || {}, plan = patient.plan || [];
   const planIds = new Set(plan.map(p => p.id)), inc = patient.incorrect || {};
@@ -402,14 +459,16 @@ export function buildSummary(patient, bank) {
     const medCheck = quote ? medicineNeedsCheck(quote).length > 0 : false;
     const needsCheck = (quote && !quoteOk) || medCheck || false;
     const cleaned = quote ? answerLine(cleanAnswer(qtext, quote, patient.lang || 'hi'), 'en') : '';
-    return { key, question, status, answer: quote, quote, quoteOk, cleaned, needsCheck, badge: needsCheck ? 'Needs check' : '', incorrect: !!inc[key], ...extra };
+    return { key, question, status, chip: CHIPS[status] || '', answer: quote, quote, quoteOk, cleaned, needsCheck, badge: needsCheck ? 'Needs check' : '', incorrect: !!inc[key], ...extra };
   };
   const lines = [];
   (bank || []).forEach(q => {
     if (answers[q.id] || planIds.has(q.id)) lines.push(mk(q.id, baseText(q), answers[q.id], { source: 'bank', aiTag: '' }, questionText(q, patient.lang || 'hi', patient.who)));
   });
   plan.filter(p => p.tag === 'AI-suggested' || p.source === 'ai').forEach(p => lines.push(mk(p.id, typeof p.text === 'string' ? p.text : baseText(p), answers[p.id], { source: 'ai', aiTag: 'not from your list' }, typeof p.text === 'string' ? p.text : questionText(p, patient.lang || 'hi', patient.who))));
-  return { token: patient.token, complaints: (patient.complaints || []).slice(), lines };
+  const gaps = { notAsked: lines.filter(l => l.status === 'not_asked').map(l => l.key), dontKnow: lines.filter(l => l.status === 'dont_know').map(l => l.key),
+    needsCheck: lines.filter(l => l.needsCheck).map(l => l.key) };
+  return { token: patient.token, ageSex: ageSexLabel(patient), asked: (patient.savedForDoctor || []).slice(), complaints: (patient.complaints || []).slice(), gaps, lines };
 }
 export function markLineIncorrect(patient, key) {
   const inc = { ...(patient.incorrect || {}) };
@@ -428,11 +487,17 @@ export function consistencyNote(patient, flag) {
   if (affirm >= 2) return 'Repeated in ' + affirm + ' statements.';
   return 'Mentioned once; no other statement about it.';
 }
-export function buildNurseAlerts(patients, log) {
+export function buildNurseAlerts(patients, log, now) {
   const handled = new Set((log || []).map(l => l.patientId));
   return (patients || []).filter(p => p.flags && p.flags.length && !handled.has(p.id)).slice().sort((a, b) => a.token - b.token)
-    .map(p => ({ patientId: p.id, token: p.token, quote: p.flags[0].quote, quotes: p.flags.map(f => f.quote), label: p.flags[0].label,
-      consistencyNote: consistencyNote(p, p.flags[0]), actions: NURSE_ACTIONS.slice() }));
+    .map(p => {
+      const matched = p.flags.map(f => f.label).filter((l, i, a) => l && a.indexOf(l) === i);
+      return { patientId: p.id, token: p.token, quote: p.flags[0].quote, quotes: p.flags.map(f => f.quote), label: p.flags[0].label,
+        matched, matchedText: matched.length ? 'Matched: ' + matched.join(' + ') : '',
+        unsure: p.flags.every(f => !!f.unsure), // every hit came through an unsure marker: still alerts, only tagged
+        ageSex: ageSexLabel(p), waitingMin: waitingMinutes(p.submittedAt, now),
+        consistencyNote: consistencyNote(p, p.flags[0]), actions: NURSE_ACTIONS.slice(), actionInfo: NURSE_ACTIONS.map(id => ({ id, ...NURSE_ACTION_INFO[id] })) };
+    });
 }
 export function recordNurseAction(log, entry) {
   if (NURSE_ACTIONS.indexOf(entry.action) < 0) throw new Error('unknown nurse action: ' + entry.action);
@@ -621,17 +686,23 @@ const SELF_WORDS = ['patient', 'main', 'mai', 'mein', 'khud', 'myself', 'self', 
 
 export function initPatientState(o) {
   return { id: o.id, token: null, step: 'language', lang: null, who: null, transcript: [], complaintText: [], complaints: [], answers: {}, plan: [], idx: 0,
-    failCount: 0, noAnswerCount: 0, textbox: false, flags: [], pending: null, langDismissed: false, savedForDoctor: [], submitted: false, incorrect: {}, readbackEntries: [] };
+    failCount: 0, noAnswerCount: 0, textbox: false, flags: [], pending: null, langDismissed: false, savedForDoctor: [], submitted: false, incorrect: {}, readbackEntries: [],
+    age: null, sex: null, submittedAt: null, reaskKey: null, phase: 'idle' };
 }
-export function stepListens(st) { return ['language', 'who', 'complaint', 'questions', 'readback', 'submit'].indexOf(st.step) >= 0; }
+export function stepListens(st) { return ['language', 'who', 'age', 'sex', 'complaint', 'questions', 'readback', 'pickrow', 'reask', 'submit', 'confirm_delete'].indexOf(st.step) >= 0; }
+const TILE_STEPS = ['language', 'who', 'age', 'sex']; // answered by tapping a tile: a text box is never offered here
 const say = (st, key, vars) => fmt((STR[st.lang || 'hi'] || STR.hi)[key], vars);
 const sp = (text, extra) => ({ type: 'speak', text, ...(extra || {}) });
 function complaintPrompt(st) { return say(st, st.who === 'family' ? 'complaintFamily' : 'complaintSelf'); }
-function askCurrent(st, fx, simpler) {
-  const q = st.plan[st.idx];
-  if (simpler) fx.push(sp(simplerQuestion(q, st.lang, st.who), { kind: 'question', qid: q.id, simpler: true }));
-  else fx.push(sp(questionText(q, st.lang, st.who), { kind: 'question', qid: q.id, tag: q.tag }));
+function askQ(st, fx, q, simpler, extra) {
+  if (simpler) fx.push(sp(simplerQuestion(q, st.lang, st.who), { kind: 'question', qid: q.id, simpler: true, ...(extra || {}) }));
+  else fx.push(sp(questionText(q, st.lang, st.who), { kind: 'question', qid: q.id, tag: q.tag, ...(extra || {}) }));
 }
+function askCurrent(st, fx, simpler) { askQ(st, fx, st.plan[st.idx], simpler, { progress: { current: st.idx + 1, total: st.plan.length } }); }
+const findQuestion = (st, bank, key) => st.plan.find(p => p.id === key) || (bank || []).find(q => q.id === key);
+function toAge(st, fx) { st.step = 'age'; fx.push(sp(say(st, 'agePrompt'), { kind: 'age' })); }
+function toSex(st, fx) { st.step = 'sex'; fx.push(sp(say(st, 'sexPrompt'), { kind: 'sex' })); }
+function toComplaint(st, fx) { st.step = 'complaint'; fx.push(sp(complaintPrompt(st), { kind: 'complaint' })); }
 function readbackEntries(st, bank) {
   const e = [], who = st.who, lang = st.lang;
   if (st.complaintText.length) e.push({ key: 'complaint', label: say(st, 'complaintLabel'), quote: st.complaintText[0], complaint: true });
@@ -652,24 +723,34 @@ function readbackFx(st) {
 function toReadback(st, fx, ctx) {
   st.readbackEntries = readbackEntries(st, ctx.bank);
   if (!st.readbackEntries.some(x => x.quote)) { st.step = 'submit'; fx.push(sp(say(st, 'submitPrompt'), { kind: 'submit' })); return; }
-  st.step = 'readback';
+  st.step = 'readback'; st.textbox = false;
+  if (st.who === 'family') fx.push(sp(say(st, 'familyCue'), { kind: 'familycue' }));
   fx.push(readbackFx(st));
 }
 function startQuestions(st, fx, ctx) {
-  st.idx = 0; st.noAnswerCount = 0;
+  st.idx = 0; st.noAnswerCount = 0; st.textbox = false;
   if (!st.plan.length) { toReadback(st, fx, ctx); return; }
-  st.step = 'questions'; askCurrent(st, fx);
+  st.step = 'questions';
+  fx.push(sp(say(st, 'questionsLeft', { n: st.plan.length }), { kind: 'count', n: st.plan.length })); // said once, at the first question
+  askCurrent(st, fx);
 }
 function nextQuestion(st, fx, ctx) {
-  st.idx++; st.noAnswerCount = 0;
+  st.idx++; st.noAnswerCount = 0; st.textbox = false;
   if (st.idx >= st.plan.length) toReadback(st, fx, ctx); else askCurrent(st, fx);
 }
 function failTry(st, fx) {
   st.failCount++;
+  if (TILE_STEPS.indexOf(st.step) >= 0) { // tiles are on screen: just ask again, never a text box
+    if (st.step === 'language') fx.push(sp(STR.hi.langPrompt, { kind: 'language' })); else fx.push(sp(say(st, 'retry'), { kind: 'retry' }));
+    return;
+  }
   const r = nextAfterFailedTry(st.failCount);
-  if (r.action === 'show_textbox') { st.textbox = true; fx.push({ type: 'show_textbox' }); }
-  fx.push(sp(say(st, 'retry'), { kind: 'retry' }));
+  if (r.action === 'show_textbox') { st.textbox = true; fx.push({ type: 'show_textbox' }); fx.push(sp(say(st, 'retry2'), { kind: 'retry2' })); } // 2nd failure: different line, points at the buttons
+  else fx.push(sp(say(st, 'retry'), { kind: 'retry' }));
 }
+function backToReadback(st, fx, ctx) { st.step = 'readback'; st.reaskKey = null; st.readbackEntries = readbackEntries(st, ctx.bank); fx.push(readbackFx(st)); }
+function confirmDelete(st, fx) { st.step = 'confirm_delete'; fx.push(sp(say(st, 'eraseConfirm'), { kind: 'eraseConfirm' })); }
+const toSubmit = (st, fx) => { st.step = 'submit'; fx.push(sp(say(st, 'submitPrompt'), { kind: 'submit' })); };
 function pickCorrectionTarget(entries, replacement) {
   const rt = words(replacement).filter(w => STOP.indexOf(w) < 0), dur = rt.some(w => DURATION_WORDS.indexOf(w) >= 0);
   let best = null, bs = 0;
@@ -692,8 +773,18 @@ function handleContent(st, fx, text, ctx) {
   if (st.step === 'who') {
     const t = words(text);
     const who = t.some(w => FAMILY_WORDS.indexOf(w) >= 0) ? 'family' : t.some(w => SELF_WORDS.indexOf(w) >= 0) ? 'self' : null;
-    if (who) { st.who = who; st.step = 'complaint'; fx.push(sp(complaintPrompt(st), { kind: 'complaint' })); }
+    if (who) { st.who = who; toAge(st, fx); }
     else fx.push(sp(say(st, 'whoPrompt'), { kind: 'who' }));
+    return;
+  }
+  if (st.step === 'age') {
+    const b = parseAgeBand(text);
+    if (b === undefined) fx.push(sp(say(st, 'agePrompt'), { kind: 'age' })); else { st.age = b; toSex(st, fx); }
+    return;
+  }
+  if (st.step === 'sex') {
+    const x = parseSex(text);
+    if (x === undefined) fx.push(sp(say(st, 'sexPrompt'), { kind: 'sex' })); else { st.sex = x; toComplaint(st, fx); }
     return;
   }
   if (st.step === 'complaint') {
@@ -711,9 +802,19 @@ function handleContent(st, fx, text, ctx) {
     st.answers[q.id] = { status, text, quote: text, quoteOk: true, tag: q.tag, source: 'ask' };
     nextQuestion(st, fx, ctx); return;
   }
-  if (st.step === 'readback') {
+  if (st.step === 'reask') { // one row is being asked again after "Badlo" + a tap
+    if (it.kind === 'not_understood' && st.reaskKey !== 'complaint') { askQ(st, fx, findQuestion(st, ctx.bank, st.reaskKey), true, { reask: true }); return; }
+    if (it.kind === 'diagnosis_request') { st.savedForDoctor.push(text); fx.push(sp(say(st, 'deflect'), { kind: 'deflect' })); backToReadback(st, fx, ctx); return; }
+    if (st.reaskKey === 'complaint') st.complaintText[0] = text;
+    else {
+      const q = findQuestion(st, ctx.bank, st.reaskKey);
+      st.answers[q.id] = { status: it.kind === 'dont_know' ? 'dont_know' : it.kind === 'denied' ? 'denied' : 'said', text, quote: text, quoteOk: true, tag: q.tag, source: 'correction' };
+    }
+    backToReadback(st, fx, ctx); return;
+  }
+  if (st.step === 'readback' || st.step === 'pickrow') {
     const r = interpretReadbackReply(text);
-    if (r.kind === 'confirm') { st.step = 'submit'; fx.push(sp(say(st, 'submitPrompt'), { kind: 'submit' })); return; }
+    if (r.kind === 'confirm') { toSubmit(st, fx); return; }
     if (r.kind === 'correct') {
       const target = pickCorrectionTarget(st.readbackEntries, r.replacement);
       if (target) {
@@ -722,22 +823,32 @@ function handleContent(st, fx, text, ctx) {
         st.readbackEntries = st.readbackEntries.map(e => e === target ? { ...e, quote: r.replacement, status: 'said' } : e);
       }
     }
-    fx.push(readbackFx(st));
+    if (st.step === 'pickrow' && r.kind !== 'correct') fx.push(sp(say(st, 'pickRow'), { kind: 'pickrow' })); else { st.step = 'readback'; fx.push(readbackFx(st)); }
     return;
   }
   if (st.step === 'submit') {
     const t = words(text);
     const no = t.some(w => NO_WORDS.indexOf(w) >= 0 || ['na', 'mat', 'dont', 'delete'].indexOf(w) >= 0);
     const yes = t.some(w => YES_WORDS.indexOf(w) >= 0 || w === 'submit' || w === 'bhejo');
-    if (no) return finish(st, fx, 'DISCARD', ctx);
+    if (no) return confirmDelete(st, fx); // a spoken "nahi" never deletes by itself
     if (yes) return finish(st, fx, 'SUBMIT', ctx);
     fx.push(sp(say(st, 'submitPrompt'), { kind: 'submit' }));
+    return;
+  }
+  if (st.step === 'confirm_delete') {
+    const t = words(text);
+    const no = t.some(w => NO_WORDS.indexOf(w) >= 0 || ['na', 'mat', 'dont'].indexOf(w) >= 0);
+    const yes = t.some(w => YES_WORDS.indexOf(w) >= 0 || ['delete', 'mita', 'mitao'].indexOf(w) >= 0);
+    if (no) return toSubmit(st, fx);
+    if (yes) return finish(st, fx, 'DISCARD', ctx);
+    fx.push(sp(say(st, 'eraseConfirm'), { kind: 'eraseConfirm' }));
   }
 }
 function finish(st, fx, kind, ctx) {
   if (kind === 'SUBMIT') {
     if (!st.token) st.token = ctx && ctx.allocToken ? ctx.allocToken() : (ctx && ctx.nextToken) || null; // the one place a token is allocated
-    st.submitted = true; st.step = 'done'; fx.push(sp(say(st, 'token', { n: st.token }), { kind: 'token' })); fx.push({ type: 'save' }); return; }
+    st.submitted = true; st.step = 'done'; st.submittedAt = ctx && ctx.now ? ctx.now() : Date.now();
+    fx.push(sp(say(st, 'doneNote'), { kind: 'doneNote' })); fx.push(sp(say(st, 'token', { n: st.token }), { kind: 'token' })); fx.push({ type: 'save' }); return; }
   const lang = st.lang;
   Object.assign(st, initPatientState({ id: st.id }), { step: 'discarded', lang });
   fx.push({ type: 'delete_all' }); fx.push(sp(say(st, 'discarded'), { kind: 'discarded' }));
@@ -758,15 +869,39 @@ export function patientReduce(state, ev, ctx) {
   switch (ev.type) {
     case 'START': st.step = 'language'; fx.push(sp(STR.hi.langPrompt, { kind: 'language' })); break;
     case 'LANG_CHOSEN': st.lang = ev.lang; st.step = 'who'; fx.push(sp(say(st, 'whoPrompt'), { kind: 'who' })); break;
-    case 'WHO_CHOSEN': st.who = ev.who; st.step = 'complaint'; fx.push(sp(complaintPrompt(st), { kind: 'complaint' })); break;
+    case 'WHO_CHOSEN': st.who = ev.who; toAge(st, fx); break;
+    case 'AGE_CHOSEN': st.age = ev.band || null; toSex(st, fx); break;
+    case 'SEX_CHOSEN': st.sex = ev.sex || null; toComplaint(st, fx); break;
+    case 'SPEECH_STARTED': st.phase = 'speaking'; return { state: st, effects: fx };
+    case 'SPEECH_ENDED': case 'LISTEN_ENDED': st.phase = 'idle'; return { state: st, effects: fx };
+    case 'LISTEN_STARTED': st.phase = 'listening'; return { state: st, effects: fx };
+    case 'READBACK_CHANGE': if (st.step === 'readback') { st.step = 'pickrow'; fx.push(sp(say(st, 'pickRow'), { kind: 'pickrow', rows: readbackRows(st.readbackEntries, st.lang) })); } break;
+    case 'READBACK_CONFIRM': if (st.step === 'readback' || st.step === 'pickrow') toSubmit(st, fx); break;
+    case 'ROW_PICKED': {
+      if (st.step !== 'pickrow' && st.step !== 'readback') break;
+      const q = ev.key === 'complaint' ? null : findQuestion(st, ctx.bank, ev.key);
+      if (ev.key !== 'complaint' && !q) break;
+      st.step = 'reask'; st.reaskKey = ev.key; st.noAnswerCount = 0;
+      if (!q) fx.push(sp(complaintPrompt(st), { kind: 'complaint', reask: true })); else askQ(st, fx, q, false, { reask: true });
+      break;
+    }
+    case 'RESTART': { const keep = st.demo; Object.assign(st, initPatientState({ id: st.id }), keep ? { demo: true } : {}); fx.push(sp(STR.hi.langPrompt, { kind: 'language' })); break; }
     case 'BARGE_IN': fx.push({ type: 'stop_speaking' }); fx.push({ type: 'listen' }); break;
     case 'STT_FAILED': fx.push({ type: 'switch_engine', from: ev.engine }); break;
     case 'TIMEOUT': {
       if (st.step === 'questions') {
         const r = handleNoAnswer(st.noAnswerCount);
-        if (r.action === 'reask') { st.noAnswerCount++; askCurrent(st, fx); }
-        else { const q = st.plan[st.idx]; st.answers[q.id] = { status: 'not_asked', tag: q.tag }; nextQuestion(st, fx, ctx); }
-      } else if (['language', 'who', 'complaint', 'readback', 'submit'].indexOf(st.step) >= 0) failTry(st, fx);
+        if (r.action === 'reask') { // 1st silence: a different line that points at the buttons, then the question again
+          st.noAnswerCount++; st.textbox = true; fx.push({ type: 'show_textbox' });
+          fx.push(sp(say(st, 'retry2'), { kind: 'retry2' })); askCurrent(st, fx);
+        } else { // 2nd silence: kind goodbye, this row stays "not asked" for the doctor
+          const q = st.plan[st.idx]; st.answers[q.id] = { status: 'not_asked', tag: q.tag };
+          fx.push(sp(say(st, 'giveUp'), { kind: 'giveup' })); nextQuestion(st, fx, ctx);
+        }
+      } else if (st.step === 'age') { st.age = null; toSex(st, fx); }
+      else if (st.step === 'sex') { st.sex = null; toComplaint(st, fx); }
+      else if (st.step === 'reask') backToReadback(st, fx, ctx);
+      else if (['language', 'who', 'complaint', 'readback', 'pickrow', 'submit', 'confirm_delete'].indexOf(st.step) >= 0) failTry(st, fx);
       break;
     }
     case 'UTTERANCE': case 'TEXT_ENTERED': {
@@ -808,9 +943,12 @@ export function patientReduce(state, ev, ctx) {
     }
     case 'LLM_FAILED': if (st.step === 'thinking') applyKeywordFallback(st, fx, ctx); break;
     case 'SUBMIT': if (!st.submitted) finish(st, fx, 'SUBMIT', ctx); break;
-    case 'DISCARD': finish(st, fx, 'DISCARD', ctx); break;
+    case 'DISCARD': if (!st.submitted && st.step !== 'confirm_delete') confirmDelete(st, fx); break; // the button asks first
+    case 'ERASE_CONFIRMED': if (st.step === 'confirm_delete') finish(st, fx, 'DISCARD', ctx); break;
+    case 'ERASE_CANCELLED': if (st.step === 'confirm_delete') toSubmit(st, fx); break;
     default: break;
   }
+  st.phase = fx.some(f => f.type === 'speak') ? 'speaking' : 'idle';
   return { state: st, effects: fx };
 }
 
