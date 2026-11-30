@@ -16,6 +16,20 @@ Then open http://localhost:3000.
 
 There are no keys and no `.env` file needed. API keys are optional (see "Keys").
 
+## Several devices
+
+`docker compose up` also starts a small clinic sync service (`sync/`), so a tablet at the front desk, the nurse's phone and the doctor's computer share one clinic.
+
+1. On the computer running Docker, run `docker compose up`.
+2. Find its address: `ipconfig getifaddr en0` on a Mac.
+3. On the other devices, on the same Wi-Fi, open `http://<that IP>:3000`.
+
+The doctor and staff bars show "clinic sync: on" when the service is reachable, or "this device only" when it is not (the app keeps working locally and reconnects on its own). Conflicts are merged: patients by id (latest change wins), the nurse log is combined, and token numbers always come from the server so two tablets never hand out the same one. Device clocks should be roughly right, because "latest" is decided by timestamps.
+
+Mic note: on plain http, tablet Chrome blocks the microphone. Open `chrome://flags`, find "Insecure origins treated as secure", add `http://<that IP>:3000`, enable it and relaunch. Typing and every other screen work without this.
+
+Data stays on the clinic computer, in the Docker volume `clinic-data`. On GitHub Pages there is no sync service and the app is local-only.
+
 ## Try it in 2 minutes
 
 Nabz opens on a **role chooser** (`#home`, also the default for an empty hash). Pick one of three journeys; each shows only its own screens, and "switch role" returns to the chooser.
@@ -63,7 +77,8 @@ index.html -> js/app.js (DOM, speech, network, storage)
 
 browser <-> nginx :3000 --/wispr/--> Wispr Flow REST
                         --/llm/----> Anthropic Messages API
-state: localStorage only (no backend)
+        --/sync/----> sync/server.py :8787 (clinic db in volume clinic-data)
+state: localStorage per device; the optional sync service merges them
 ```
 
 - `index.html`: loads the app.
@@ -71,7 +86,9 @@ state: localStorage only (no backend)
 - `js/core.js`: all decisions, with no DOM, network or storage. It is what the tests run.
 - `js/data.js`: the five languages (Hindi, Marathi, Telugu, Bengali, English), translated strings, the seed question bank, red-flag seed phrases and the 3 demo scripts.
 - `css/style.css`: the visual system.
-- `nginx.conf`, `Dockerfile`, `docker-compose.yml`: serve on :3000 and proxy the two APIs.
+- `js/sync.js`: optional clinic sync client (relative `sync/` URLs, so static hosting just stays local).
+- `sync/`: the sync service (Python standard library only) and its Dockerfile.
+- `nginx.conf`, `Dockerfile`, `docker-compose.yml`: serve on :3000 and proxy the APIs and the sync service.
 - `tests/`: the test suites and `run.sh`.
 
 ## Safety rules enforced in code
@@ -97,14 +114,14 @@ state: localStorage only (no backend)
 bash tests/run.sh
 ```
 
-It runs on macOS JavaScriptCore, with no Node needed. Current result: 127 core tests and 42 edge-case tests, all passing.
+It runs on macOS JavaScriptCore, with no Node needed. Current result: 216 core tests, 42 edge-case tests, 16 merge tests and the sync service checks, all passing.
 
 ## Limits
 
 - Nabz has not been tested in a clinic. Nothing here is a pilot or a result.
 - The real Wispr Flow path and the mic paths need a key and Chrome. Without them you are using the typing and keyword fallbacks.
 - Dr. Mehta is a fictional demo doctor. The question bank is demo content, not clinical guidance.
-- Data lives in one browser's localStorage. There is no backend, no accounts and no sync between devices.
+- Data lives in each browser's localStorage. Without the optional sync service there is no sharing between devices; with it, deleting a patient on one device does not remove them from the others, and there are no accounts.
 
 ## Built at
 

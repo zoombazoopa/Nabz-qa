@@ -6,8 +6,9 @@ import {
   buildDoctorQueue, buildSummary, markLineIncorrect, buildNurseAlerts, recordNurseAction,
   proposeMissedRedFlag, approveRedFlagProposal, addRedFlagPhrase, questionText, extractMedicines,
   allocateToken, chooseVoice, downsampleBuffer, encodeWav, bytesToBase64, buildWisprRequest, parseWisprResponse,
-  answerOptions, readbackOptions, releasedPrescription, progressOf, joinSpeechResults, NURSE_ACTION_INFO,
+  answerOptions, readbackOptions, releasedPrescription, progressOf, joinSpeechResults, NURSE_ACTION_INFO, canonical, touchStamp,
 } from './core.js';
+import { startSync, notifySaved, fetchToken, isOn as syncOn } from './sync.js';
 import { LANGS, STR, YNK, RED_FLAG_SEEDS, BANK_SEED, DEMO_SCRIPTS, AGE_BANDS, SEX_OPTIONS } from './data.js';
 
 // ------------------------------------------------------------------ storage
@@ -24,12 +25,28 @@ let db = loadDb();
 const saveDb = () => { // never let a stale copy lower the token counter
   try { const old = JSON.parse(localStorage.getItem(DBK)); if (old && old.tokenCounter > (db.tokenCounter || 0)) db.tokenCounter = old.tokenCounter; } catch (e) { /* ignore */ }
   localStorage.setItem(DBK, JSON.stringify(db));
+  notifySaved(); // clinic sync (no-op when there is no server)
 };
+const now = () => Date.now();
+const saveBank = () => { db.bankUpdatedAt = now(); saveDb(); };       // sync: the newer bank / phrase list wins as a whole
+const savePhrases = () => { db.phrasesUpdatedAt = now(); saveDb(); };
+// Clinic sync hands us a merged db: store it and tell the views, but only when something actually changed.
+function applySynced(merged) {
+  if (canonical(merged) === canonical(db)) return;
+  localStorage.setItem(DBK, JSON.stringify(merged)); db = loadDb();
+  window.dispatchEvent(new Event('nabz:db'));
+}
+// A token handed out by the sync server for the submit in progress (null: use the local counter).
+let serverToken = null, serverTokenTried = false;
+const NEED_TOKEN = { needToken: true };
 // The ONE place a token number is handed out: persisted counter, re-read from storage first so reloads and other tabs never repeat a number.
 function nextToken() {
   try { const o = JSON.parse(localStorage.getItem(DBK)); if (o && o.tokenCounter > (db.tokenCounter || 0)) db.tokenCounter = o.tokenCounter; } catch (e) { /* keep ours */ }
+  if (serverToken != null) { const n = serverToken; serverToken = null; db.tokenCounter = Math.max(db.tokenCounter || 0, n); saveDb(); return n; }
   const n = allocateToken(db); saveDb(); return n;
 }
+// Reducer allocation is synchronous: with the sync server on, ask it first (throw, fetch, re-run the same event on a snapshot).
+const allocToken = () => { if (syncOn() && serverToken == null && !serverTokenTried) throw NEED_TOKEN; return nextToken(); };
 const getSettings = () => { try { return JSON.parse(localStorage.getItem(SETK)) || {}; } catch (e) { return {}; } };
 const setSettings = s => localStorage.setItem(SETK, JSON.stringify(s));
 
@@ -296,7 +313,7 @@ const route = () => patientOnly ? 'patient' : (location.hash || '#home').slice(1
 window.addEventListener('hashchange', () => start());
 function start() {
   stopListening(); stopSpeech(); clearInterval(window.__nabzPoll);
-  if (window.__nabzStorage) { window.removeEventListener('storage', window.__nabzStorage); window.__nabzStorage = null; }
+  if (window.__nabzStorage) { window.removeEventListener('storage', window.__nabzStorage); window.removeEventListener('nabz:db', window.__nabzStorage); window.__nabzStorage = null; }
   db = loadDb();
   const r = route();
   if (r === 'patient') patientView();
@@ -326,7 +343,7 @@ function patientView() {
   let st = initPatientState({ id: 'P-' + Math.random().toString(36).slice(2, 8) });
   let lastSay = '', lastSpoken = '', replaySeq = 0, rbRows = null, rbAsk = '', noVoiceLang = null, status = '', pendingEv = 0, chain = Promise.resolve(), listenSeq = 0, skipSpeech = false, rxShown = false;
   const L = () => st.lang || 'hi';
-  const ctx = () => ({ bank: db.bank, phrases: db.phrases, allocToken: nextToken });
+  const ctx = () => ({ bank: db.bank, phrases: db.phrases, allocToken });
   const el = { live: h('div', { class: 'live' }), status: h('div', { class: 'status' }), pulse: pulseLine() };
   const syncPulse = () => el.pulse.classList.toggle('on', st.phase === 'listening');
   const phase = type => { st = patientReduce(st, { type }, ctx()).state; }; // speaking / listening / idle, for the UI only
@@ -425,9 +442,9 @@ function patientView() {
     out.textContent = spokenText + note; await speak(spokenText, L(), { code });
   }
   async function answerMedQ(r, out, q) {
-    if (detectRedFlags(q, db.phrases).flagged) { const p = db.patients.find(x => String(x.token) === String(st.token)); if (p) { p.flags = (p.flags || []).concat([{ phraseId: 'late', label: 'Red flag (post-visit)', quote: q }]); saveDb(); } }
+    if (detectRedFlags(q, db.phrases).flagged) { const p = db.patients.find(x => String(x.token) === String(st.token)); if (p) { p.flags = (p.flags || []).concat([{ phraseId: 'late', label: 'Red flag (post-visit)', quote: q }]); touchStamp(p); saveDb(); } }
     const a = answerMedicineQuestion(q, r, L());
-    if (a.saveForDoctor.length) { const cur = db.rx[String(st.token)]; if (cur) { cur.patientQuestions = (cur.patientQuestions || []).concat(a.saveForDoctor); } saveDb(); }
+    if (a.saveForDoctor.length) { const cur = db.rx[String(st.token)]; if (cur) { cur.patientQuestions = (cur.patientQuestions || []).concat(a.saveForDoctor); touchStamp(cur); } saveDb(); }
     out.textContent = a.text; await speak(a.text, L());
   }
   async function poochiye(r, out, box) {
@@ -453,7 +470,14 @@ function patientView() {
 
   function push(ev) { replaySeq++; stopListening(); listenSeq++; pendingEv++; chain = chain.then(() => handle(ev)).catch(console.error).then(() => { pendingEv--; if (!pendingEv) autoListen(); }); }
   async function handle(ev) {
-    const r = patientReduce(st, ev, ctx()); st = r.state;
+    let r; const snap = syncOn() ? clone(st) : null;
+    try { r = patientReduce(st, ev, ctx()); }
+    catch (e) {
+      if (e !== NEED_TOKEN) throw e;
+      serverToken = await fetchToken(); serverTokenTried = true;
+      try { r = patientReduce(snap, ev, ctx()); } finally { serverTokenTried = false; serverToken = null; }
+    }
+    st = r.state;
     if (ev.type === 'LANG_CHOSEN') noVoiceLang = null;
     if (ev.type === 'UTTERANCE' || ev.type === 'TEXT_ENTERED') { el.live.textContent = ev.text || ''; }
     for (const f of r.effects) {
@@ -472,7 +496,7 @@ function patientView() {
         const r2 = patientReduce(st, raw ? { type: 'LLM_RESULT', raw } : { type: 'LLM_FAILED' }, ctx()); st = r2.state;
         for (const g of r2.effects) if (g.type === 'speak') { lastSay = g.text; lastSpoken = g.text; render(); phase('SPEECH_STARTED'); render(); await speak(g.text, L()); phase('SPEECH_ENDED'); }
       }
-      else if (f.type === 'save') { db.patients = db.patients.filter(p => p.id !== st.id).concat([clone(st)]); saveDb(); }
+      else if (f.type === 'save') { db.patients = db.patients.filter(p => p.id !== st.id).concat([touchStamp(clone(st))]); saveDb(); }
       else if (f.type === 'delete_all') { db.patients = db.patients.filter(p => p.id !== st.id); saveDb(); }
     }
     skipSpeech = false; setStatus(''); if (st.phase !== 'idle') phase('SPEECH_ENDED'); render();
@@ -507,7 +531,7 @@ function shell(active, ...body) {
     h('header', { class: 'topbar' }, brand('#doctor:queue'),
       h('nav', { class: 'nav', 'aria-label': 'Main' },
         h('div', { class: 'nav-group', role: 'group', 'aria-label': 'Doctor' }, h('span', { class: 'nav-role', 'aria-hidden': 'true' }, 'Doctor'), DOC_TABS.map(([k, n]) => tab(k, n)))),
-      h('div', { class: 'utils', role: 'group', 'aria-label': 'Setup' }, tab('demo', 'Demo'), tab('settings', 'Settings'), plink, h('a', { class: 'switch-role', href: '#home' }, 'switch role'))),
+      h('div', { class: 'utils', role: 'group', 'aria-label': 'Setup' }, syncIndicator(), tab('demo', 'Demo'), tab('settings', 'Settings'), plink, h('a', { class: 'switch-role', href: '#home' }, 'switch role'))),
     h('main', { class: 'main main-' + active }, active === 'queue' ? body : h('div', { class: 'page' }, body)));
 }
 let selected = null;
@@ -515,6 +539,7 @@ function doctorView(tab) {
   const views = { queue: tabQueue, bank: tabBank, rx: tabRx, flags: tabFlags, demo: tabDemo, settings: tabSettings };
   const rerender = () => mount(shell(tab, (views[tab] || tabQueue)(rerender)));
   rerender();
+  if (tab !== 'demo') liveRefresh(rerender, () => tab === 'rx' && !!document.activeElement && ['SELECT', 'INPUT', 'TEXTAREA'].indexOf(document.activeElement.tagName) >= 0); // `selected` is module state, so the open patient stays open
 }
 const LANG_NAME = code => (LANGS.find(l => l.code === code) || {}).name || '';
 function tabQueue(rerender) {
@@ -527,7 +552,7 @@ function tabQueue(rerender) {
         led(i.token), h('span', { class: 'tok-meta' }, h('span', { class: 'tok-c' }, (p.complaints || []).join('; ')),
           h('span', { class: 'tok-tags' }, i.ageSex ? h('span', { class: 'tok-age' }, i.ageSex) : null, i.waitingMin != null ? h('span', { class: 'tok-wait' }, 'waiting ' + i.waitingMin + ' min') : null,
             i.flagged ? h('span', { class: 'badge flag' }, 'Red flag') : null, i.seen ? h('span', { class: 'stamp' }, 'seen') : null))),
-      h('button', { class: 'text-btn tok-seen', onclick: () => { const x = db.patients.find(y => y.id === i.id); x.seen = !x.seen; saveDb(); rerender(); } }, 'Mark seen'));
+      h('button', { class: 'text-btn tok-seen', onclick: () => { const x = db.patients.find(y => y.id === i.id); x.seen = !x.seen; touchStamp(x); saveDb(); rerender(); } }, 'Mark seen'));
   });
   const board = h('aside', { class: 'board', 'aria-label': 'Queue (token order)' },
     h('h2', { class: 'board-title' }, 'Queue (token order)'),
@@ -555,7 +580,7 @@ function summaryCard(p, rerender) {
       h('div', { class: 'l-a' }, l.cleaned ? h('p', { class: 'cleaned' }, l.cleaned) : null,
         l.quote ? h('p', { class: 'quote' }, h('span', { class: 'quote-by' }, 'Patient said: '), h('span', { class: quoteCls(l.quote) }, '\u201c' + l.quote + '\u201d')) : null,
         l.badge || l.incorrect ? h('p', { class: 'l-flags' }, l.badge ? h('span', { class: 'badge check' }, l.badge) : null, l.incorrect ? h('span', { class: 'inc-note' }, '(marked incorrect)') : null) : null),
-      h('button', { class: 'text-btn l-act', 'aria-label': (l.incorrect ? 'Undo incorrect: ' : 'Mark incorrect: ') + l.question, onclick: () => { const i = db.patients.findIndex(x => x.id === p.id); db.patients[i] = markLineIncorrect(db.patients[i], l.key); saveDb(); rerender(); } }, l.incorrect ? 'Undo' : 'Incorrect'))))].filter(Boolean));
+      h('button', { class: 'text-btn l-act', 'aria-label': (l.incorrect ? 'Undo incorrect: ' : 'Mark incorrect: ') + l.question, onclick: () => { const i = db.patients.findIndex(x => x.id === p.id); db.patients[i] = touchStamp(markLineIncorrect(db.patients[i], l.key)); saveDb(); rerender(); } }, l.incorrect ? 'Undo' : 'Incorrect'))))].filter(Boolean));
   return art;
 }
 function tabBank(rerender) {
@@ -564,15 +589,16 @@ function tabBank(rerender) {
   const push = el => list.append(el);
   let prevTopic = null;
   db.bank.forEach(q => { const first = q.topic !== prevTopic; prevTopic = q.topic; push(h('li', { class: 'q' + (q.status !== 'approved' ? ' ' + q.status : '') + (first ? ' topic-start' : '') }, h('span', { class: 'q-text' }, h('strong', { class: 'q-topic' + (first ? '' : ' repeat') }, q.topic + ': '), questionText(q, 'en', 'self'), ' ', q.status !== 'approved' ? h('span', { class: 'badge prop' }, status[q.status]) : null),
-    q.status === 'proposed' ? h('span', { class: 'row' }, h('button', { class: 'small primary', onclick: () => { db.bank = approveProposed(db.bank, q.id); saveDb(); rerender(); } }, 'Approve'), h('button', { class: 'small', onclick: () => { db.bank = rejectProposed(db.bank, q.id); saveDb(); rerender(); } }, 'Reject'))
-      : q.status === 'pending' ? h('span', { class: 'row' }, h('button', { class: 'small primary', onclick: () => { db.bank = confirmQuestion(db.bank, q.id); saveDb(); rerender(); } }, 'Confirm'), h('button', { class: 'small', onclick: () => { db.bank = rejectProposed(db.bank, q.id); saveDb(); rerender(); } }, 'Discard')) : null)); });
+    q.status === 'proposed' ? h('span', { class: 'row' }, h('button', { class: 'small primary', onclick: () => { db.bank = approveProposed(db.bank, q.id); saveBank(); rerender(); } }, 'Approve'), h('button', { class: 'small', onclick: () => { db.bank = rejectProposed(db.bank, q.id); saveBank(); rerender(); } }, 'Reject'))
+      : q.status === 'pending' ? h('span', { class: 'row' }, h('button', { class: 'small primary', onclick: () => { db.bank = confirmQuestion(db.bank, q.id); saveBank(); rerender(); } }, 'Confirm'), h('button', { class: 'small', onclick: () => { db.bank = rejectProposed(db.bank, q.id); saveBank(); rerender(); } }, 'Discard')) : null)); });
   const inp = h('input', { placeholder: 'Say or type: "Fever mein travel bhi poochho."', 'aria-label': 'Add a question' }), msg = h('p', { class: 'muted' });
-  const add = text => { const p = parseDoctorQuestion(text); if (!p) { msg.textContent = 'Could not understand. Try: "Fever mein travel bhi poochho."'; return; } db.bank = addQuestionToBank(db.bank, p); saveDb(); rerender(); };
+  const add = text => { const p = parseDoctorQuestion(text); if (!p) { msg.textContent = 'Could not understand. Try: "Fever mein travel bhi poochho."'; return; } db.bank = addQuestionToBank(db.bank, p); saveBank(); rerender(); };
   const mic = h('button', { onclick: async () => { if (!SR) { msg.textContent = 'Voice not supported here; type instead.'; return; } const r = new SR(); r.lang = 'hi-IN'; r.onresult = e => { inp.value = e.results[0][0].transcript; add(inp.value); }; r.onerror = () => { msg.textContent = 'Mic failed; type instead.'; }; r.start(); } }, 'Speak');
   out.push(h('div', { class: 'card' }, h('h2', {}, 'Add a question'), h('div', { class: 'row addrow' }, inp, h('button', { class: 'primary', onclick: () => add(inp.value) }, 'Add'), mic), msg,
     h('p', { class: 'muted' }, 'It appears at the end of its topic with "Confirm"; it is only asked after you confirm.')));
   return out;
 }
+let rxSel = null;
 function tabRx(rerender) {
   const q = buildDoctorQueue(db.patients), sel = h('select', {}, q.map(i => h('option', { value: i.token }, 'Token ' + i.token)));
   const cur = () => db.rx[sel.value] || { text: '', explanation: '', doctorConsent: false, patientConsent: false };
@@ -582,11 +608,12 @@ function tabRx(rerender) {
     const p = db.patients.find(x => String(x.token) === sel.value); info.textContent = p && p.savedForDoctor && p.savedForDoctor.length ? 'Saved patient questions: ' + p.savedForDoctor.join(' | ') : '';
     const rq = (db.rx[sel.value] || {}).patientQuestions; if (rq && rq.length) info.textContent += ' Medicine questions for you: ' + rq.join(' | '); check(); };
   const check = () => { const n = medicineNeedsCheck(text.value); warn.textContent = n.length ? 'Needs check: ' + n.join(', ') : ''; warn.style.display = n.length ? '' : 'none'; };
-  text.addEventListener('input', check); sel.addEventListener('change', load);
+  text.addEventListener('input', check); sel.addEventListener('change', () => { rxSel = sel.value; load(); });
   const rec = h('button', { onclick: () => { if (!SR) { alert('Voice not supported; type the explanation.'); return; } const r = new SR(); r.lang = 'hi-IN'; r.onresult = e => { expl.value = e.results[0][0].transcript; }; r.start(); } }, 'Record explanation');
   const status = h('p', {});
-  const save = () => { if (!sel.value) return; const old = db.rx[sel.value] || {}; db.rx[sel.value] = { ...old, text: text.value, explanation: expl.value, doctorConsent: dc.checked, patientConsent: pc.checked }; saveDb();
+  const save = () => { if (!sel.value) return; const old = db.rx[sel.value] || {}; db.rx[sel.value] = { ...old, text: text.value, explanation: expl.value, doctorConsent: dc.checked, patientConsent: pc.checked, updatedAt: now() }; saveDb();
     const c = canReleasePrescription(db.rx[sel.value]); status.textContent = c.ok ? 'Saved. Patient can use Suniye / Poochiye.' : 'Saved, but not released. Missing: ' + c.missing.join(', '); };
+  if (rxSel != null && q.some(i => String(i.token) === String(rxSel))) sel.value = String(rxSel);
   setTimeout(load, 0);
   const fld = (id, lab, el) => { el.id = id; return h('div', { class: 'field' }, h('label', { for: id }, lab), el); };
   return [h('h1', { class: 'page-title' }, 'Prescription'), q.length ? null : h('p', { class: 'muted' }, 'No submitted patients yet.'), h('div', { class: 'card rx' }, fld('rx-pt', 'Patient', sel), fld('rx-text', 'Prescription', text), warn,
@@ -597,12 +624,12 @@ function tabFlags(rerender) {
   const plist = h('ul', { class: 'sheet list phrases' }), out = [h('h1', { class: 'page-title' }, 'Red-flag phrases (editable)'), plist];
   db.phrases.forEach(p => plist.append(h('li', { class: 'phrase' }, h('strong', {}, p.label), h('ul', { class: 'terms' }, p.terms.map(t => h('li', {}, t))))));
   const lab = h('input', { placeholder: 'Label', 'aria-label': 'Label' }), terms = h('input', { placeholder: 'Phrase(s), separated by |', 'aria-label': 'Phrase(s), separated by |' });
-  out.push(h('div', { class: 'card' }, h('h2', {}, 'Add phrase'), h('div', { class: 'stack' }, lab, terms), h('button', { class: 'primary', onclick: () => { if (!lab.value || !terms.value) return; db.phrases = addRedFlagPhrase(db.phrases, { label: lab.value, terms: terms.value.split('|').map(s => s.trim()).filter(Boolean) }); saveDb(); rerender(); } }, 'Add')));
+  out.push(h('div', { class: 'card' }, h('h2', {}, 'Add phrase'), h('div', { class: 'stack' }, lab, terms), h('button', { class: 'primary', onclick: () => { if (!lab.value || !terms.value) return; db.phrases = addRedFlagPhrase(db.phrases, { label: lab.value, terms: terms.value.split('|').map(s => s.trim()).filter(Boolean) }); savePhrases(); rerender(); } }, 'Add')));
   out.push(h('h2', {}, 'Proposed by nurse'));
   const prl = h('ul', { class: 'sheet list' }); if (db.proposals.length) out.push(prl);
   db.proposals.forEach((pr, i) => prl.append(h('li', { class: 'q' }, h('span', {}, '"' + pr.terms[0] + '"'), h('span', { class: 'row' },
-    h('button', { class: 'small primary', onclick: () => { db.phrases = approveRedFlagProposal(db.phrases, pr); db.proposals.splice(i, 1); saveDb(); rerender(); } }, 'Approve'),
-    h('button', { class: 'small', onclick: () => { db.proposals.splice(i, 1); saveDb(); rerender(); } }, 'Reject')))));
+    h('button', { class: 'small primary', onclick: () => { db.phrases = approveRedFlagProposal(db.phrases, pr); db.proposals.splice(i, 1); savePhrases(); rerender(); } }, 'Approve'),
+    h('button', { class: 'small', onclick: () => { db.proposals.splice(i, 1); savePhrases(); rerender(); } }, 'Reject')))));
   if (!db.proposals.length) out.push(h('p', { class: 'muted' }, 'None.'));
   return out;
 }
@@ -636,14 +663,32 @@ function staffView() {
     const open = buildNurseAlerts(db.patients, db.nurseLog).length;
     mount(h('div', { class: 'app' },
       h('header', { class: 'topbar' }, brand('#staff'), h('span', { class: 'role-tag' }, 'hospital staff'),
-        h('div', { class: 'utils' }, h('span', { class: 'count' + (open ? '' : ' zero'), role: 'status', 'aria-label': open + ' open alerts' }, open), h('a', { class: 'switch-role', href: '#home' }, 'switch role'))),
+        h('div', { class: 'utils' }, syncIndicator(), h('span', { class: 'count' + (open ? '' : ' zero'), role: 'status', 'aria-label': open + ' open alerts' }, open), h('a', { class: 'switch-role', href: '#home' }, 'switch role'))),
       h('main', { class: 'main' }, h('div', { class: 'page' }, nurseBody(re)))));
   };
   re();
   // live refresh: another tab (patient submits, doctor changes) writes storage; re-render unless the nurse is typing
-  window.__nabzStorage = () => { if (document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement.value) return; db = loadDb(); re(); };
-  window.addEventListener('storage', window.__nabzStorage);
+  liveRefresh(re);
 }
+// Live refresh for the staff and doctor views: another tab (storage event) or the clinic sync (nabz:db) changed the data.
+// Skipped while someone is typing, so a half-written entry is never wiped.
+function liveRefresh(re, busy) {
+  window.__nabzStorage = () => {
+    const a = document.activeElement;
+    if (a && a.type !== 'checkbox' && ((a.tagName === 'INPUT' && a.value) || (a.tagName === 'TEXTAREA' && a.value))) return;
+    if (busy && busy()) return;
+    db = loadDb(); re();
+  };
+  window.addEventListener('storage', window.__nabzStorage);
+  window.addEventListener('nabz:db', window.__nabzStorage);
+}
+function syncIndicator() {
+  const on = syncOn();
+  return h('span', { class: 'sync-ind', 'data-on': on ? 'true' : 'false', role: 'status' }, h('span', { class: 'sync-dot', 'aria-hidden': 'true' }), h('span', { class: 'sync-txt' }, on ? 'clinic sync: on' : 'this device only'));
+}
+window.addEventListener('nabz:sync', () => document.querySelectorAll('.sync-ind').forEach(el => {
+  const on = syncOn(); el.dataset.on = on ? 'true' : 'false'; el.querySelector('.sync-txt').textContent = on ? 'clinic sync: on' : 'this device only';
+}));
 function nurseBody(rerender) {
   const alerts = buildNurseAlerts(db.patients, db.nurseLog, Date.now()), labels = Object.fromEntries(Object.keys(NURSE_ACTION_INFO).map(k => [k, NURSE_ACTION_INFO[k].label]));
   const main = [h('h1', { class: 'page-title' }, 'Nurse alerts')];
@@ -655,7 +700,7 @@ function nurseBody(rerender) {
     h('div', { class: 'row actions' }, a.actionInfo.map(ac => h('div', { class: 'action' }, h('button', { class: ac.id === 'send_to_emergency' ? 'danger' : '', onclick: () => { db.nurseLog = recordNurseAction(db.nurseLog, { patientId: a.patientId, token: a.token, action: ac.id, at: Date.now() }); saveDb(); rerender(); } }, ac.label),
       h('span', { class: 'action-hint' }, ac.hint)))))));
   const words = h('input', { placeholder: 'Words the patient said that should have been flagged', 'aria-label': 'Words the patient said that should have been flagged' });
-  const side = [h('div', { class: 'card' }, h('h2', {}, 'Missed red flag'), words, h('button', { onclick: () => { if (!words.value.trim()) return; db.proposals.push(proposeMissedRedFlag(words.value)); saveDb(); words.value = ''; alert('Sent to the doctor for approval.'); } }, 'Propose phrase'))];
+  const side = [h('div', { class: 'card' }, h('h2', {}, 'Missed red flag'), words, h('button', { onclick: () => { if (!words.value.trim()) return; db.proposals.push(proposeMissedRedFlag(words.value)); savePhrases(); words.value = ''; alert('Sent to the doctor for approval.'); } }, 'Propose phrase'))];
   const log = h('ol', { class: 'log' }); side.push(h('div', { class: 'card' }, h('h2', {}, 'Log'), log));
   db.nurseLog.slice().reverse().forEach(l => log.append(h('li', { class: 'q' }, h('span', {}, 'Token ' + l.token + ': ' + labels[l.action]), h('span', { class: 'muted' }, new Date(l.at).toLocaleTimeString()))));
   return h('div', { class: 'nurse' }, h('div', { class: 'nurse-main' }, main), h('aside', { class: 'nurse-side' }, side));
@@ -672,10 +717,11 @@ function tabDemo(rerender) {
       log.append(h('h3', {}, sc.title));
       const line = (who, t) => log.append(h('div', { class: 'demo-line ' + who }, (who === 'pt' ? 'Patient: ' : 'Nabz: ') + t));
       const run = async ev => {
+        if (ev.type === 'SUBMIT') serverToken = await fetchToken();
         const r = patientReduce(st, ev, ctx0()); st = r.state;
         for (const f of r.effects) {
           if (f.type === 'speak') { if (f.kind === 'readback') { line('nb', f.header); f.rows.forEach(r => line('nb', '   ' + r.label + ' \u2192 ' + (r.skipped ? '\u2014' : r.line))); line('nb', f.ask); } else line('nb', f.text); await speak(f.text, st.lang || 'hi'); }
-          if (f.type === 'save') { db.patients = db.patients.filter(p => p.id !== st.id).concat([clone(st)]); saveDb(); }
+          if (f.type === 'save') { db.patients = db.patients.filter(p => p.id !== st.id).concat([touchStamp(clone(st))]); saveDb(); }
           if (f.type === 'llm') { const r2 = patientReduce(st, { type: 'LLM_RESULT', raw: JSON.stringify(sc.llm) }, ctx0()); st = r2.state; for (const g of r2.effects) if (g.type === 'speak') { line('nb', g.text); await speak(g.text, st.lang); } }
         }
       };
@@ -690,3 +736,4 @@ function tabDemo(rerender) {
 }
 
 start();
+startSync({ get: () => db, apply: applySynced });

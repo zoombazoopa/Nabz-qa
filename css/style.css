@@ -462,3 +462,8 @@ p.badge{display:flex;width:fit-content;margin:.5em 0}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{transition:none!important;animation:none!important}
 }
+
+/* clinic sync status: a neutral dot (the orange lamp stays reserved for red flags) */
+.sync-ind{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:var(--engrave);text-transform:lowercase;text-shadow:0 1px 0 var(--hi);white-space:nowrap;margin-right:4px}
+.sync-dot{width:9px;height:9px;border-radius:50%;border:2px solid var(--engrave);box-sizing:border-box;background:transparent}
+.sync-ind[data-on="true"] .sync-dot{background:var(--engrave)}
