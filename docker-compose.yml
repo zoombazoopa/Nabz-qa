@@ -3,3 +3,12 @@ services:
     build: .
     ports:
       - "3000:3000"
+  # Clinic sync: lets several devices share one clinic. Reached only through nabz's /sync/ proxy, so no published port.
+  sync:
+    build: ./sync
+    restart: unless-stopped
+    volumes:
+      - clinic-data:/data
+
+volumes:
+  clinic-data:
