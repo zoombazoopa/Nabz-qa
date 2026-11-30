@@ -445,6 +445,7 @@ export function keywordAnswers(text, bank, onlyTopics) { // onlyTopics (array): 
   const topic = topics.length === 1 ? topics[0] : null;
   if (topic === 'Stomach pain') add('s2', 'said', DUR_RE);
   if (topic === 'Fever') add('f1', 'said', DUR_RE);
+  if (topic === 'Chest / breathing') add('c1', 'said', DUR_RE);
   add('f2', 'said', /\bkabhi\s+aata(?:\s+hai)?[\s,-]+(?:kabhi\s+)?jaata(?:\s+hai)?/i);
   return out;
 }
@@ -657,7 +658,8 @@ export function buildSummary(patient, bank) {
     const quoteOk = quote ? verifyQuote(quote, tx) : null;
     const medCheck = quote ? medicineNeedsCheck(quote).length > 0 : false;
     const needsCheck = (quote && !quoteOk) || medCheck || false;
-    const cleaned = status === 'none' ? 'none' : quote && !(extra && extra.source === 'open') ?  answerLine(cleanAnswer(qtext, quote, patient.lang || 'hi'), 'en') : '';
+    const isOpen = extra && extra.source === 'open'; // the open question is shown as said, never trimmed
+    const cleaned = status === 'none' ? 'none' : !quote ? '' : isOpen ? quote.replace(/[\s.,;!?।]+$/, '') : answerLine(cleanAnswer(qtext, quote, patient.lang || 'hi'), 'en');
     return { key, question, status, chip: CHIPS[status] || '', answer: quote, quote, quoteOk, cleaned, needsCheck, badge: needsCheck ? 'Needs check' : '', incorrect: !!inc[key], ...extra };
   };
   const lines = [];

@@ -1228,5 +1228,9 @@ test('fever and stomach demos: open question answered "nahi" / "thoda sar dard b
 });
 test('chest synonym alias for doctor-added questions', () => eq(parseDoctorQuestion('Chest mein arm dard bhi poochho.').topic, 'Chest / breathing'));
 
+test('chest complaint with a duration answers since-when (c1)', () => { const a = keywordAnswers('Do din se seene mein dard hai', BANK_SEED, ['Chest / breathing']); ok(a.some(x => x.bankId === 'c1' && x.quote === 'Do din se'), JSON.stringify(a)); });
+
+test('open-question row shows the patient words as the answer', () => { const tx = 'Pet mein dard hai\nThoda sar dard bhi hai.'; const p = { id: 'P-open', token: 1, lang: 'hi', transcript: [{ text: 'Pet mein dard hai' }, { text: 'Thoda sar dard bhi hai.' }], plan: [openPlanItem()], answers: { [OPEN_QUESTION.id]: { status: 'said', quote: 'Thoda sar dard bhi hai.' } } }; const s = buildSummary(p, BANK_SEED); const row = s.lines.find(l => l.source === 'open'); ok(row, 'no open row'); eq(row.cleaned, 'Thoda sar dard bhi hai'); });
+
 print('PASS ' + __pass + '  FAIL ' + __fail);
 if (__fail) throw new Error('tests failed');
