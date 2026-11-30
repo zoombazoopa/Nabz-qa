@@ -287,7 +287,7 @@ const startEv = [{ type: 'START' }, { type: 'LANG_CHOSEN', lang: 'hi' }, { type:
 test('flow: start asks language', () => eq(run([{ type: 'START' }]).said[0], 'Kaunsi bhasha?'));
 test('flow: who prompt, family says unhe', () => {
   const r = run([{ type: 'START' }, { type: 'LANG_CHOSEN', lang: 'hi' }]); ok(r.said.indexOf('Aap patient hain ya parivaar se?') >= 0);
-  eq(r.st.token, 3);
+  eq(r.st.token, null);
   const f = run(startEv.slice(0, 2).concat([{ type: 'WHO_CHOSEN', who: 'family' }])); ok(f.said.some(s => s.indexOf('Unki takleef') === 0));
   const s = run(startEv); ok(s.said.some(x => x === 'Apni takleef bataiye.'));
 });
@@ -384,12 +384,157 @@ test('demo scripts: three patients', () => {
   eq(DEMO_SCRIPTS.length, 3);
   eq(detectRedFlags(DEMO_SCRIPTS[1].utterances.join(' ')).flagged, false);
   eq(detectRedFlags(DEMO_SCRIPTS[2].utterances.join(' ')).flagged, true);
-  eq(DEMO_SCRIPTS[1].utterances[0], 'Pet mein dard hai, khoon nahi');
-  eq(DEMO_SCRIPTS[2].utterances[0], 'Papa ko seene mein dard hai, saans phool rahi hai');
+  eq(DEMO_SCRIPTS[1].utterances[0], 'Pet mein dard hai, do din se. Khoon nahi aaya.');
+  eq(DEMO_SCRIPTS[2].utterances[0], 'Mere papa ko seene mein dard hai, aur saans phool rahi hai.');
 });
 test('all bank questions have 5 languages', () => {
   BANK.forEach(q => ['hi', 'mr', 'te', 'bn', 'en'].forEach(l => ok(q.text[l], q.id + ' ' + l)));
   ['hi', 'mr', 'te', 'bn', 'en'].forEach(l => Object.keys(STR.hi).forEach(k => ok(STR[l][k] !== undefined, l + ' missing ' + k)));
+});
+
+
+// ---------- TOKENS (bug 2) ----------
+test('allocateToken: increases by one, persists on the db object', () => {
+  const d = { tokenCounter: 0 };
+  eq(allocateToken(d), 1); eq(allocateToken(d), 2); eq(d.tokenCounter, 2);
+  eq(allocateToken({}), 1);
+  eq(allocateToken({ tokenCounter: 5 }), 6);
+});
+test('tokens: none at language choice, allocated once at submit', () => {
+  const d = { tokenCounter: 0 }; let calls = 0;
+  const ctx = { bank: BANK, phrases: RED_FLAG_SEEDS, allocToken: () => { calls++; return allocateToken(d); } };
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_FAILED' }]), ctx);
+  eq(r.st.token, null); eq(calls, 0);
+  const r2 = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_FAILED' }, { type: 'SUBMIT' }, { type: 'SUBMIT' }]), ctx);
+  eq(r2.st.token, 1); eq(calls, 1); eq(r2.said[r2.said.length - 1], 'Aapka token 1 hai.');
+});
+test('tokens: discard burns no number', () => {
+  const d = { tokenCounter: 0 };
+  const ctx = { bank: BANK, phrases: RED_FLAG_SEEDS, allocToken: () => allocateToken(d) };
+  run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'DISCARD' }]), ctx);
+  eq(d.tokenCounter, 0);
+  eq(run(startEv.concat([{ type: 'SUBMIT' }]), ctx).st.token, 1);
+});
+
+// ---------- DEMO PLAYBACK (bugs 3 and 2) ----------
+function playDemo(sc, useLlm, d, bank) {
+  const ctx = { bank: bank || BANK, phrases: RED_FLAG_SEEDS, allocToken: () => allocateToken(d) };
+  let st = initPatientState({ id: 'D-' + sc.title }); st.demo = true;
+  const said = [];
+  const step = ev => {
+    const r = patientReduce(st, ev, ctx); st = r.state;
+    r.effects.forEach(f => {
+      if (f.type === 'speak') said.push(f.text);
+      if (f.type === 'llm') step(useLlm ? { type: 'LLM_RESULT', raw: JSON.stringify(sc.llm) } : { type: 'LLM_FAILED' });
+    });
+  };
+  step({ type: 'START' }); step({ type: 'LANG_CHOSEN', lang: sc.lang }); step({ type: 'WHO_CHOSEN', who: sc.who });
+  sc.utterances.forEach(u => step({ type: 'UTTERANCE', text: u, confidence: 0.9 }));
+  step({ type: 'SUBMIT' });
+  return { st, said };
+}
+test('demo: running twice gives tokens 1-3 then 4-6, no repeats', () => {
+  const d = { tokenCounter: 0 }, toks = [];
+  for (let i = 0; i < 2; i++) DEMO_SCRIPTS.forEach(sc => toks.push(playDemo(sc, true, d).st.token));
+  eq(toks, [1, 2, 3, 4, 5, 6]);
+});
+test('demo script text matches demo-script.md', () => {
+  eq(DEMO_SCRIPTS[0].utterances, ['Teen din se bukhar hai, kabhi aata hai kabhi jaata hai.', 'Haan, raat ko thand lagti hai.', 'Thoda sa.', 'Nahi.', 'Pata nahi, mummy ne di thi.', 'Haan, sahi hai.']);
+  eq(DEMO_SCRIPTS[1].utterances, ['Pet mein dard hai, do din se. Khoon nahi aaya.', 'Naabhi ke upar.', 'Haan, khane ke baad.', 'Ek baar.', 'Haan, Brufen li thi.', 'Haan, sahi hai.']);
+  eq(DEMO_SCRIPTS[2].utterances[0], 'Mere papa ko seene mein dard hai, aur saans phool rahi hai.');
+  eq(DEMO_SCRIPTS[2].who, 'family');
+});
+[true, false].forEach(useLlm => {
+  test('stomach demo (' + (useLlm ? 'canned LLM' : 'no-LLM fallback') + '): blood denied, painkillers said, no flag', () => {
+    const d = { tokenCounter: 0 }, r = playDemo(DEMO_SCRIPTS[1], useLlm, d);
+    eq(r.st.flags.length, 0);
+    eq(r.st.plan.map(p => p.id), ['s1', 's3', 's4', 's6']);
+    const sum = buildSummary(r.st, BANK), line = id => sum.lines.find(l => l.key === id);
+    eq(line('s5').status, 'denied'); eq(line('s5').quote, 'Khoon nahi aaya'); eq(line('s5').quoteOk, true);
+    eq(line('s2').status, 'said'); ok(/do din se/i.test(line('s2').quote)); eq(line('s2').quoteOk, true);
+    eq(line('s6').status, 'said'); ok(line('s6').quote.indexOf('Brufen li thi') >= 0); eq(line('s6').needsCheck, false);
+    ['s1', 's3', 's4'].forEach(id => eq(line(id).status, 'said'));
+    eq(r.st.step, 'done'); eq(r.st.submitted, true);
+  });
+});
+test('fever demo: f6 medicines is dont_know, plan skips f1/f2', () => {
+  [true, false].forEach(useLlm => {
+    const r = playDemo(DEMO_SCRIPTS[0], useLlm, { tokenCounter: 0 });
+    eq(r.st.plan.map(p => p.id), ['f3', 'f4', 'f5', 'f6']);
+    eq(r.st.answers.f6.status, 'dont_know'); eq(r.st.answers.f1.status, 'said'); eq(r.st.answers.f2.status, 'said'); eq(r.st.submitted, true);
+  });
+});
+test('family demo: flagged, patient never told', () => {
+  const r = playDemo(DEMO_SCRIPTS[2], true, { tokenCounter: 0 });
+  ok(r.st.flags.length >= 1); eq(r.st.submitted, true);
+  const spoken = r.said.join(' ').toLowerCase(); ok(spoken.indexOf('emergency') < 0 && spoken.indexOf('flag') < 0);
+});
+test('demo queue stays in token order with one red flag badge', () => {
+  const d = { tokenCounter: 0 }, ps = DEMO_SCRIPTS.map(sc => playDemo(sc, true, d).st);
+  const q = buildDoctorQueue(ps.slice().reverse());
+  eq(q.map(x => x.token), [1, 2, 3]); eq(q.filter(x => x.flagged).length, 1); eq(q[2].flagged, true);
+});
+test('Brufen is a known brand of ibuprofen', () => {
+  eq(extractMedicines('Brufen li thi'), ['ibuprofen']); eq(medicineNeedsCheck('Tab Brufen 400'), []);
+});
+
+// ---------- NO-LLM KEYWORD FALLBACK ----------
+test('keyword answers: khoon nahi -> s5 denied with exact quote', () => {
+  const a = keywordAnswers('Pet mein dard hai, khoon nahi', BANK), s5 = a.find(x => x.bankId === 's5');
+  eq(s5.status, 'denied'); eq(s5.quote, 'khoon nahi'); eq(s5.quoteOk, true);
+  eq(keywordAnswers('Khoon nahi aaya', BANK).find(x => x.bankId === 's5').quote, 'Khoon nahi aaya');
+});
+test('keyword answers: khoon nahi ruk raha is NOT a denial (red flag text)', () => {
+  eq(keywordAnswers('pet dard hai, khoon nahi ruk raha', BANK).some(x => x.bankId === 's5'), false);
+});
+test('keyword answers: durations and on/off', () => {
+  const a = keywordAnswers('Pet mein dard hai, do din se', BANK).find(x => x.bankId === 's2'); eq(a.status, 'said'); eq(a.quote, 'do din se');
+  const f = keywordAnswers('Teen din se bukhar hai, kabhi aata hai kabhi jaata hai.', BANK);
+  eq(f.find(x => x.bankId === 'f1').quote, 'Teen din se'); eq(f.find(x => x.bankId === 'f2').quote, 'kabhi aata hai kabhi jaata hai');
+  f.forEach(x => ok(x.quoteOk));
+  eq(keywordAnswers('kabhi aata kabhi jaata', BANK).find(x => x.bankId === 'f2').status, 'said');
+});
+test('fallback plan keeps bank order, topic-aware, includes s6', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'Pet mein dard hai, do din se. Khoon nahi aaya.' }, { type: 'LLM_FAILED' }]));
+  eq(r.st.plan.map(p => p.id), ['s1', 's3', 's4', 's6']);
+  eq(fallbackPlan(BANK, ['s2', 's5'], 6, 'Stomach pain').map(p => p.id), ['s1', 's3', 's4', 's6']);
+});
+
+// ---------- WISPR (bug 4) ----------
+test('base64 encoder', () => {
+  eq(bytesToBase64(new Uint8Array([77, 97, 110])), 'TWFu'); eq(bytesToBase64(new Uint8Array([77, 97])), 'TWE='); eq(bytesToBase64(new Uint8Array([77])), 'TQ=='); eq(bytesToBase64(new Uint8Array([])), '');
+});
+test('downsample to 16 kHz', () => {
+  const inp = new Float32Array(48000); for (let i = 0; i < inp.length; i++) inp[i] = 0.5;
+  const o = downsampleBuffer(inp, 48000, 16000); eq(o.length, 16000); ok(Math.abs(o[100] - 0.5) < 1e-6);
+  eq(downsampleBuffer(inp, 16000, 16000).length, 48000);
+});
+test('WAV header: 16 kHz mono PCM16', () => {
+  const w = encodeWav(new Float32Array([0, 1, -1, 0.5]), 16000), dv = new DataView(w.buffer);
+  const tag = o => String.fromCharCode(w[o], w[o + 1], w[o + 2], w[o + 3]);
+  eq(w.length, 44 + 8); eq(tag(0), 'RIFF'); eq(dv.getUint32(4, true), 36 + 8); eq(tag(8), 'WAVE'); eq(tag(12), 'fmt ');
+  eq(dv.getUint32(16, true), 16); eq(dv.getUint16(20, true), 1); eq(dv.getUint16(22, true), 1); eq(dv.getUint32(24, true), 16000);
+  eq(dv.getUint32(28, true), 32000); eq(dv.getUint16(32, true), 2); eq(dv.getUint16(34, true), 16); eq(tag(36), 'data'); eq(dv.getUint32(40, true), 8);
+  eq(dv.getInt16(44, true), 0); eq(dv.getInt16(46, true), 32767); eq(dv.getInt16(48, true), -32768); eq(dv.getInt16(50, true), 16384);
+});
+test('buildWisprRequest', () => {
+  const r = buildWisprRequest('QUJD', 'hi');
+  eq(r.url, '/wispr/api/v1/dash/api'); eq(r.method, 'POST'); eq(r.body, { audio: 'QUJD', language: ['hi'] });
+  ok(r.body.audio.indexOf('data:') !== 0); eq(buildWisprRequest('x', 'en').body.language, ['en']);
+  eq(buildWisprRequest('x', 'xx').body.language, ['hi']);
+  ok(!JSON.stringify(r).toLowerCase().includes('bearer'));
+});
+test('parseWisprResponse', () => {
+  eq(parseWisprResponse({ id: 'a', text: ' Pet mein dard ', detected_language: 'hi', total_time: 400 }), { ok: true, text: 'Pet mein dard', detectedLang: 'hi' });
+  eq(parseWisprResponse('{"text":"hello"}').text, 'hello');
+  eq(parseWisprResponse({ detail: 'Invalid API key' }), { ok: false, text: '', detectedLang: null, error: 'Invalid API key' });
+  eq(parseWisprResponse(null).ok, false); eq(parseWisprResponse({ text: '' }).ok, false);
+});
+test('detected language from Wispr drives mismatch prompt', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'mujhe bukhar hai', detectedLang: 'mr' }]));
+  ok(r.said.indexOf('Lagta hai aap Marathi bol rahe hain. Marathi mein baat karein?') >= 0);
+  const r2 = run(startEv.concat([{ type: 'UTTERANCE', text: 'mujhe bukhar hai', detectedLang: 'hi' }])); eq(r2.st.step, 'thinking');
+  const r3 = run(startEv.concat([{ type: 'UTTERANCE', text: 'mujhe bukhar hai', detectedLang: 'en' }])); eq(r3.st.step, 'thinking');
 });
 
 print('PASS ' + __pass + '  FAIL ' + __fail);

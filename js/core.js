@@ -226,10 +226,43 @@ export function buildQuestionPlan(bank, guarded, max) {
   invented.forEach((q, i) => items.push({ id: 'ai' + (i + 1), bankId: null, text: q.text, tag: 'AI-suggested', source: 'ai' }));
   return items.slice(0, limit);
 }
-export function fallbackPlan(bank, answeredIds, max) {
+// Which question-bank topic does the complaint mention? (keywords only; null if unclear)
+const TOPIC_WORDS = { Fever: ['bukhar', 'fever', 'jwar', 'taap', 'jwaram', 'jwor', 'बुखार', 'ताप', 'జ్వరం', 'জ্বর'],
+  'Stomach pain': ['pet', 'stomach', 'potty', 'ulti', 'पेट', 'पोट', 'కడుపు', 'পেট'] };
+export function detectTopic(text) {
+  const t = words(text), hit = Object.keys(TOPIC_WORDS).filter(k => t.some(w => TOPIC_WORDS[k].indexOf(w) >= 0));
+  return hit.length === 1 ? hit[0] : null;
+}
+export function fallbackPlan(bank, answeredIds, max, topic) {
   const done = new Set(answeredIds || []);
-  return bank.filter(q => q.status === 'approved' && !done.has(q.id)).slice(0, max || ERROR_POLICY.maxQuestions)
+  let pool = bank.filter(q => q.status === 'approved' && !done.has(q.id));
+  if (topic && pool.some(q => q.topic === topic)) pool = pool.filter(q => q.topic === topic);
+  return pool.slice(0, max || ERROR_POLICY.maxQuestions)
     .map(q => ({ id: q.id, bankId: q.id, text: q.text, simple: q.simple, tag: null, source: 'bank' }));
+}
+// No-LLM extraction: bank questions the complaint already answers. Every quote is an exact substring of the text.
+const DUR_RE = /\b(?:ek|do|teen|char|chaar|paanch|panch|chhe|saat|aath|nau|das|\d+)\s+(?:din|dino|hafte|hafta|mahine|mahina)\s+se\b/i;
+export function keywordAnswers(text, bank) {
+  const src = String(text || ''), out = [], ids = new Set((bank || []).filter(q => q.status === 'approved').map(q => q.id));
+  const add = (bankId, status, re) => {
+    if (!ids.has(bankId) || out.some(o => o.bankId === bankId)) return;
+    const m = src.match(re); if (!m) return;
+    out.push({ bankId, status, quote: m[0], quoteOk: verifyQuote(m[0], src) });
+  };
+  // "khoon nahi" = no blood. Not when it is the red-flag phrase "khoon nahi ruk raha / band nahi".
+  add('s5', 'denied', /\bkhoon\s+(?:nahi|nahin|nhi)(?:\s+aaya)?(?!\s+(?:ruk|ruka|band|beh|bah))/i);
+  add('s5', 'denied', /खून\s+नहीं(?:\s+आया)?(?!\s+(?:रुक|बंद))/);
+  const topic = detectTopic(src);
+  if (topic === 'Stomach pain') add('s2', 'said', DUR_RE);
+  if (topic === 'Fever') add('f1', 'said', DUR_RE);
+  add('f2', 'said', /\bkabhi\s+aata(?:\s+hai)?[\s,-]+(?:kabhi\s+)?jaata(?:\s+hai)?/i);
+  return out;
+}
+
+// Tokens: ONE persisted counter, one allocator. Never decreases, so numbers are unique forever.
+export function allocateToken(db) {
+  db.tokenCounter = (Number(db.tokenCounter) || 0) + 1;
+  return db.tokenCounter;
 }
 
 // =====================================================================
@@ -406,6 +439,53 @@ export function recordNurseAction(log, entry) {
 }
 
 // =====================================================================
+// WISPR FLOW (REST): WAV encoding, request builder, response parser
+// =====================================================================
+export const WISPR_PATH = '/wispr/api/v1/dash/api';
+export const WISPR_LANGS = ['hi', 'mr', 'te', 'bn', 'en'];
+export function downsampleBuffer(buf, inRate, outRate) {
+  if (!outRate || outRate >= inRate) return buf;
+  const ratio = inRate / outRate, n = Math.floor(buf.length / ratio), out = new Float32Array(n);
+  for (let i = 0; i < n; i++) { // average the source samples that fall in each output slot
+    const a = Math.floor(i * ratio), b = Math.min(buf.length, Math.floor((i + 1) * ratio));
+    let sum = 0; for (let j = a; j < b; j++) sum += buf[j];
+    out[i] = b > a ? sum / (b - a) : 0;
+  }
+  return out;
+}
+export function encodeWav(samples, sampleRate) {
+  const n = samples.length, out = new Uint8Array(44 + n * 2), dv = new DataView(out.buffer);
+  const tag = (o, t) => { for (let i = 0; i < 4; i++) out[o + i] = t.charCodeAt(i); };
+  tag(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); tag(8, 'WAVE'); tag(12, 'fmt ');
+  dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, sampleRate, true);
+  dv.setUint32(28, sampleRate * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); tag(36, 'data'); dv.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) { const x = Math.max(-1, Math.min(1, samples[i])); dv.setInt16(44 + i * 2, x < 0 ? Math.round(x * 32768) : Math.round(x * 32767), true); }
+  return out;
+}
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+export function bytesToBase64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i], b = bytes[i + 1], c = bytes[i + 2], n = (a << 16) | ((b || 0) << 8) | (c || 0);
+    s += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + (i + 1 < bytes.length ? B64[(n >> 6) & 63] : '=') + (i + 2 < bytes.length ? B64[n & 63] : '=');
+  }
+  return s;
+}
+// The API key is added by the caller as an Authorization header; it is never part of this object.
+export function buildWisprRequest(audioB64, lang) {
+  return { url: WISPR_PATH, method: 'POST', body: { audio: audioB64, language: [WISPR_LANGS.indexOf(lang) >= 0 ? lang : 'hi'] } };
+}
+export function parseWisprResponse(raw) {
+  let j = raw;
+  if (typeof raw === 'string') { try { j = JSON.parse(raw); } catch (e) { j = null; } }
+  if (!j || typeof j !== 'object') return { ok: false, text: '', detectedLang: null, error: 'bad response' };
+  if (j.detail && !j.text) return { ok: false, text: '', detectedLang: null, error: typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail) };
+  const text = typeof j.text === 'string' ? j.text.trim() : '';
+  if (!text) return { ok: false, text: '', detectedLang: null, error: 'empty transcript' };
+  return { ok: true, text, detectedLang: typeof j.detected_language === 'string' ? j.detected_language.toLowerCase().slice(0, 2) : null };
+}
+
+// =====================================================================
 // SPEECH / ANSWER INTERPRETATION + ERROR HANDLING DECISIONS
 // =====================================================================
 export function classifyTranscript(r) {
@@ -544,7 +624,7 @@ function handleContent(st, fx, text, ctx) {
   const it = interpretAnswer(text);
   if (st.step === 'language') {
     const l = parseLanguageChoice(text);
-    if (l) { st.lang = l; st.token = st.token || ctx.nextToken; st.step = 'who'; fx.push(sp(say(st, 'whoPrompt'), { kind: 'who' })); }
+    if (l) { st.lang = l; st.step = 'who'; fx.push(sp(say(st, 'whoPrompt'), { kind: 'who' })); }
     else fx.push(sp(STR.hi.langPrompt, { kind: 'language' }));
     return;
   }
@@ -588,16 +668,24 @@ function handleContent(st, fx, text, ctx) {
     const t = words(text);
     const no = t.some(w => NO_WORDS.indexOf(w) >= 0 || ['na', 'mat', 'dont', 'delete'].indexOf(w) >= 0);
     const yes = t.some(w => YES_WORDS.indexOf(w) >= 0 || w === 'submit' || w === 'bhejo');
-    if (no) return finish(st, fx, 'DISCARD');
-    if (yes) return finish(st, fx, 'SUBMIT');
+    if (no) return finish(st, fx, 'DISCARD', ctx);
+    if (yes) return finish(st, fx, 'SUBMIT', ctx);
     fx.push(sp(say(st, 'submitPrompt'), { kind: 'submit' }));
   }
 }
-function finish(st, fx, kind) {
-  if (kind === 'SUBMIT') { st.submitted = true; st.step = 'done'; fx.push(sp(say(st, 'token', { n: st.token }), { kind: 'token' })); fx.push({ type: 'save' }); return; }
+function finish(st, fx, kind, ctx) {
+  if (kind === 'SUBMIT') {
+    if (!st.token) st.token = ctx && ctx.allocToken ? ctx.allocToken() : (ctx && ctx.nextToken) || null; // the one place a token is allocated
+    st.submitted = true; st.step = 'done'; fx.push(sp(say(st, 'token', { n: st.token }), { kind: 'token' })); fx.push({ type: 'save' }); return; }
   const lang = st.lang;
   Object.assign(st, initPatientState({ id: st.id }), { step: 'discarded', lang });
   fx.push({ type: 'delete_all' }); fx.push(sp(say(st, 'discarded'), { kind: 'discarded' }));
+}
+function applyKeywordFallback(st, fx, ctx) {
+  const tx = st.transcript.map(t => t.text).join('\n');
+  const got = keywordAnswers(tx, ctx.bank);
+  got.forEach(a => { st.answers[a.bankId] = { status: a.status, text: a.quote, quote: a.quote, quoteOk: a.quoteOk, source: 'keyword' }; });
+  applyPlan(st, fallbackPlan(ctx.bank, got.map(a => a.bankId), null, detectTopic(tx)), fx, ctx);
 }
 function applyPlan(st, plan, fx, ctx) { st.plan = plan; startQuestions(st, fx, ctx); }
 
@@ -608,7 +696,7 @@ export function patientReduce(state, ev, ctx) {
   const fx = [];
   switch (ev.type) {
     case 'START': st.step = 'language'; fx.push(sp(STR.hi.langPrompt, { kind: 'language' })); break;
-    case 'LANG_CHOSEN': st.lang = ev.lang; st.token = st.token || ev.token || ctx.nextToken; st.step = 'who'; fx.push(sp(say(st, 'whoPrompt'), { kind: 'who' })); break;
+    case 'LANG_CHOSEN': st.lang = ev.lang; st.step = 'who'; fx.push(sp(say(st, 'whoPrompt'), { kind: 'who' })); break;
     case 'WHO_CHOSEN': st.who = ev.who; st.step = 'complaint'; fx.push(sp(complaintPrompt(st), { kind: 'complaint' })); break;
     case 'BARGE_IN': fx.push({ type: 'stop_speaking' }); fx.push({ type: 'listen' }); break;
     case 'STT_FAILED': fx.push({ type: 'switch_engine', from: ev.engine }); break;
@@ -641,7 +729,8 @@ export function patientReduce(state, ev, ctx) {
         handleContent(st, fx, stored, ctx); break;
       }
       if ((st.step === 'complaint' || st.step === 'questions') && !st.langDismissed) {
-        const mm = isLanguageMismatch(st.lang, text);
+        const dl = ev.detectedLang && ev.detectedLang !== 'en' && ev.detectedLang !== st.lang && LANGS.some(l => l.code === ev.detectedLang) ? ev.detectedLang : null;
+        const mm = ev.detectedLang ? dl : isLanguageMismatch(st.lang, text);
         if (mm) { st.pending = { type: 'lang', lang: mm, utterance: text }; fx.push(sp(languageMismatchPrompt(st.lang, mm), { kind: 'mismatch' })); break; }
       }
       handleContent(st, fx, text, ctx);
@@ -650,15 +739,15 @@ export function patientReduce(state, ev, ctx) {
     case 'LLM_RESULT': {
       if (st.step !== 'thinking') break;
       const g = guardLlmOutput(ev.raw, { bank: ctx.bank, transcript: st.transcript.map(t => t.text).join('\n') });
-      if (!g.ok) { applyPlan(st, fallbackPlan(ctx.bank, []), fx, ctx); break; }
+      if (!g.ok) { applyKeywordFallback(st, fx, ctx); break; }
       st.complaints = g.complaints;
       g.answered.forEach(a => { st.answers[a.bankId] = { status: a.status, text: a.quote, quote: a.quote, quoteOk: a.quoteOk, source: 'llm' }; });
       applyPlan(st, buildQuestionPlan(ctx.bank, g), fx, ctx); // note: g carries no flags; code flags stay as they are
       break;
     }
-    case 'LLM_FAILED': if (st.step === 'thinking') applyPlan(st, fallbackPlan(ctx.bank, []), fx, ctx); break;
-    case 'SUBMIT': finish(st, fx, 'SUBMIT'); break;
-    case 'DISCARD': finish(st, fx, 'DISCARD'); break;
+    case 'LLM_FAILED': if (st.step === 'thinking') applyKeywordFallback(st, fx, ctx); break;
+    case 'SUBMIT': if (!st.submitted) finish(st, fx, 'SUBMIT', ctx); break;
+    case 'DISCARD': finish(st, fx, 'DISCARD', ctx); break;
     default: break;
   }
   return { state: st, effects: fx };
