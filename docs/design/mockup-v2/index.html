@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nabz v2: design mockup for approval</title>
+<style>
+/* Nabz v2 storyboard. Evolves the v1 "OPD waiting hall" system: pale green wall, white slips,
+   ballpoint-blue ink, the painted token board with amber LEDs, serif italic for Latin patient quotes. */
+:root{
+  --wall:#E3EBE6; --wall-deep:#D2DED7; --sheet:#FFFFFF; --rule:#C8D4CD; --rule-soft:#E4EBE7;
+  --ink:#1C2A86; --ink-deep:#141F66; --ink-wash:#E8EBF8;
+  --text:#1D2622; --muted:#4A5651;
+  --board:#17211D; --board-raise:#22302A; --board-line:#33433C; --board-text:#C8D5CE;
+  --led:#FFB21E; --led-ghost:rgba(255,178,30,.08);
+  --alarm:#B42318; --alarm-wash:#FCEBE9; --check:#6E4400; --check-wash:#FFEDB8;
+  --yes:#1D5B28; --yes-wash:#E1F0E4; --no:#2B3A7A; --no-wash:#E8EBF8; --dk:#6E4400; --dk-wash:#FFF1CC;
+  --unsure:#59645F; --unsure-wash:#E6EAE8;
+  --ui:"Avenir Next","Avenir","Kohinoor Devanagari","Kohinoor Telugu","Kohinoor Bangla","Noto Sans Devanagari","Segoe UI",system-ui,sans-serif;
+  --deva:"Kohinoor Devanagari","Noto Sans Devanagari","Devanagari Sangam MN",var(--ui);
+  --voice:"Iowan Old Style","Palatino","Palatino Linotype",Georgia,serif;
+  --digits:"DIN Condensed","Bahnschrift Condensed","Roboto Condensed","Arial Narrow",sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:var(--ui);background:var(--wall);color:var(--text);line-height:1.5;-webkit-font-smoothing:antialiased}
+p{margin:0} h1,h2,h3{margin:0;line-height:1.2}
+button{font:inherit;cursor:pointer;color:inherit}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.voice{font-family:var(--voice);font-style:italic}
+[lang=hi]{font-family:var(--deva);line-height:1.5;font-style:normal}
+
+/* ------------------------------------------------ storyboard chrome */
+.mast{background:var(--board);color:var(--board-text);padding:28px 40px 0}
+.mast-in{max-width:1360px;margin:0 auto;display:flex;align-items:flex-end;gap:40px;flex-wrap:wrap}
+.mast h1{font-size:2.25rem;color:#fff;font-weight:700;letter-spacing:-.015em;display:flex;align-items:center;gap:.4em}
+.mast h1 svg{width:1.6em;height:.8em;color:var(--led)}
+.mast h1 svg path{fill:none;stroke:var(--led);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.mast .intro{max-width:56ch;font-size:1rem;padding-bottom:4px}
+.mast .intro b{color:#fff;font-weight:600}
+.mast-nav{max-width:1360px;margin:22px auto 0;display:flex;gap:4px}
+.mast-nav a{display:flex;align-items:center;gap:12px;padding:12px 20px 14px;color:var(--board-text);text-decoration:none;font-weight:600;border-top:3px solid transparent;border-radius:6px 6px 0 0}
+.mast-nav a:hover{background:var(--board-raise)}
+.mast-nav a.on{background:var(--wall);color:var(--ink);border-top-color:var(--led)}
+.mast-nav .led{font-size:1.5rem}
+
+.led{display:inline-grid;justify-items:end;align-items:center;background:var(--board);color:var(--led);border-radius:4px;font-family:var(--digits);font-weight:700;
+  font-variant-numeric:tabular-nums;line-height:1;padding:.16em .3em .06em;box-shadow:inset 0 0 0 1px var(--board-line)}
+.led>span{grid-area:1/1}
+.led .g{color:var(--led-ghost)}
+.led .n{text-shadow:0 0 .35em rgba(255,178,30,.45)}
+
+.section{max-width:1360px;margin:0 auto;padding:48px 40px 64px}
+.sec-head{display:grid;grid-template-columns:auto 1fr;gap:4px 18px;align-items:center;margin-bottom:28px;max-width:920px}
+.sec-head .led{font-size:2.6rem;grid-row:span 2}
+.sec-head h2{font-size:1.75rem;color:var(--ink);letter-spacing:-.01em}
+.sec-head p{color:var(--muted);max-width:72ch}
+.rules{display:flex;flex-wrap:wrap;gap:8px;margin:-8px 0 32px}
+.rules span{font-size:.8125rem;font-weight:600;color:var(--muted);background:var(--sheet);border:1px solid var(--rule);border-radius:99px;padding:3px 12px}
+
+.frames{display:flex;flex-wrap:wrap;gap:44px 32px}
+.frame{width:375px;flex:none}
+.cap{margin-top:14px;display:grid;grid-template-columns:auto 1fr;gap:2px 12px;align-items:start}
+.cap .led{font-size:1.25rem;grid-row:span 3;margin-top:2px}
+.cap h3{font-size:1rem;color:var(--text);font-weight:700}
+.cap p{font-size:.875rem;color:var(--muted);line-height:1.45}
+.cap .plan{font-size:.8125rem;font-weight:600;color:var(--ink)}
+
+/* ------------------------------------------------ phone */
+.phone{width:375px;height:760px;border-radius:44px;background:var(--board);padding:9px;box-shadow:0 30px 60px -36px rgba(23,33,29,.6)}
+.scr{width:100%;height:100%;border-radius:36px;background:var(--wall);overflow:hidden;display:flex;flex-direction:column;padding:18px 20px 22px;position:relative}
+.ph-top{display:flex;justify-content:space-between;align-items:center;min-height:44px;margin-bottom:6px}
+.mark{display:inline-flex;align-items:center;gap:.35em;color:var(--ink);font-weight:700;font-size:1.25rem}
+.mark svg{width:1.8em;height:.9em}
+.mark svg path{fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.replay{display:inline-flex;align-items:center;gap:6px;border:1.5px solid var(--rule);background:var(--sheet);color:var(--ink);border-radius:99px;padding:6px 12px 6px 9px;font-size:.8125rem;font-weight:600;min-height:40px}
+.replay svg{width:20px;height:20px}
+.replay:hover{border-color:var(--ink)}
+
+.say{margin:14px 0 2px}
+.say .dv{display:block;font-family:var(--deva);font-size:2rem;font-weight:600;line-height:1.45;color:var(--ink)}
+.say .ro{display:block;font-size:1rem;color:var(--muted);font-weight:500;margin-top:2px}
+.say.md .dv{font-size:1.625rem}
+
+.dots{display:flex;gap:7px;align-items:center;margin-top:4px}
+.dots i{width:11px;height:11px;border-radius:50%;border:2px solid #9FB0A7;display:block}
+.dots i.done{background:var(--ink);border-color:var(--ink)}
+.dots i.now{border-color:var(--ink);box-shadow:0 0 0 3px var(--ink-wash)}
+.dots small{margin-left:6px;font-size:.8125rem;color:var(--muted);font-weight:600}
+
+/* turn banners: whose turn it is */
+.turn{display:flex;align-items:center;gap:14px;border-radius:18px;padding:14px 16px;margin-top:auto}
+.turn .ic{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;flex:none}
+.turn .ic svg{width:26px;height:26px}
+.turn b{display:block;font-size:1.375rem;line-height:1.2}
+.turn b[lang]{font-weight:600}
+.turn small{display:block;font-size:.875rem;font-weight:500}
+.turn.listen{background:var(--ink);color:#fff}
+.turn.listen .ic{background:#fff;color:var(--ink);animation:ring 1.4s ease-in-out infinite}
+.turn.listen small{color:#C9D0F2}
+.turn.listen.big{flex-direction:column;text-align:center;padding:22px 16px 20px;gap:10px}
+.turn.listen.big .ic{width:84px;height:84px}
+.turn.listen.big .ic svg{width:40px;height:40px}
+.turn.listen.big b{font-size:2rem}
+@keyframes ring{0%,100%{box-shadow:0 0 0 0 rgba(255,255,255,.55)}50%{box-shadow:0 0 0 14px rgba(255,255,255,0)}}
+.turn.speak{background:var(--sheet);color:var(--ink);border:1.5px solid var(--rule)}
+.turn.speak .ic{background:var(--ink-wash);color:var(--ink)}
+.bars{display:flex;gap:3px;align-items:center;height:22px}
+.bars i{width:4px;border-radius:2px;background:var(--ink);animation:bar 1s ease-in-out infinite}
+.bars i:nth-child(1){height:8px}.bars i:nth-child(2){height:18px;animation-delay:.15s}.bars i:nth-child(3){height:12px;animation-delay:.3s}.bars i:nth-child(4){height:20px;animation-delay:.45s}.bars i:nth-child(5){height:9px;animation-delay:.6s}
+@keyframes bar{50%{transform:scaleY(.4)}}
+
+.live{font-family:var(--voice);font-style:italic;font-size:1.375rem;line-height:1.4;color:var(--text);margin:18px 0 0;padding-left:14px;border-left:3px solid var(--ink)}
+.live .caret{display:inline-block;width:2px;height:1.05em;background:var(--ink);vertical-align:-3px;margin-left:2px;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+.earcon{display:flex;align-items:center;gap:8px;font-size:.8125rem;color:var(--muted);font-weight:600;margin-top:10px;justify-content:center}
+
+/* tiles + answer buttons */
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.tile{position:relative;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:96px;padding:10px 14px;text-align:left;border-radius:16px;border:2px solid var(--rule);background:var(--sheet)}
+.tile:hover{border-color:var(--ink)}
+.tile:last-child:nth-child(odd){grid-column:1/-1}
+.tile .nat{font-size:1.75rem;font-weight:600;line-height:1.35;color:var(--ink)}
+.tile .eng{font-size:.9375rem;color:var(--muted);font-weight:500}
+.tile .spk{position:absolute;top:10px;right:10px;width:22px;height:22px;color:#9FB0A7}
+.tile.speaking{border-color:var(--ink);background:var(--ink-wash);box-shadow:0 0 0 4px rgba(28,42,134,.12)}
+.tile.speaking .spk{color:var(--ink)}
+.tile.wide{flex-direction:row;align-items:center;gap:14px;min-height:92px}
+.tile .glyph{width:46px;height:46px;border-radius:50%;background:var(--ink-wash);color:var(--ink);display:grid;place-items:center;flex:none}
+.tile .glyph svg{width:26px;height:26px}
+
+.ans{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:auto}
+.ans+.turn{margin-top:12px}
+.ans.two{grid-template-columns:1fr 1fr}
+.a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:150px;padding:10px 4px;border-radius:18px;border:2px solid var(--rule);background:var(--sheet)}
+.a:hover{border-color:var(--ink)}
+.a .sym{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;font-size:1.5rem;font-weight:800;line-height:1}
+.a .sym svg{width:24px;height:24px}
+.a .w{font-family:var(--deva);font-size:1.3125rem;font-weight:600;line-height:1.35;color:var(--text)}
+.a .r{font-size:.8125rem;color:var(--muted);font-weight:500;line-height:1.2}
+.a.yes .sym{background:var(--yes-wash);color:var(--yes)}
+.a.no .sym{background:var(--no-wash);color:var(--no)}
+.a.dk .sym{background:var(--dk-wash);color:var(--dk)}
+.a.picked{border-color:var(--ink);box-shadow:0 0 0 4px rgba(28,42,134,.14)}
+.a.opt{min-height:160px}
+.a.opt .sym{background:var(--ink-wash);color:var(--ink)}
+.a.opt .sym svg{width:30px;height:30px}
+
+.chup{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:76px;border-radius:99px;border:2px solid var(--ink);background:var(--sheet);color:var(--ink);margin-top:12px;font-weight:700;font-size:1.25rem}
+.chup svg{width:26px;height:26px}
+.chup small{display:block;font-size:.8125rem;font-weight:500;color:var(--muted)}
+.chup span{text-align:left;line-height:1.2}
+
+/* read-back slip */
+.slip{background:var(--sheet);border:1px solid var(--rule);border-radius:16px;padding:4px 16px;margin-top:12px}
+.rb{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.3fr);gap:2px 12px;align-items:baseline;padding:10px 0;border-bottom:1px solid var(--rule-soft)}
+.rb:last-child{border-bottom:0}
+.rb dt{color:var(--muted);font-size:.9375rem;font-weight:500}
+.rb dd{margin:0;font-size:1.125rem;font-weight:600;line-height:1.35}
+.family{display:flex;gap:10px;align-items:flex-start;background:var(--ink-wash);border-radius:14px;padding:11px 13px;margin-top:12px;color:var(--ink)}
+.family svg{width:28px;height:28px;flex:none;margin-top:2px}
+.family .dv{font-family:var(--deva);font-weight:600;font-size:1.0625rem;line-height:1.5;display:block}
+.family .ro{font-size:.8125rem;color:var(--muted);font-weight:500}
+.btn2{display:grid;grid-template-columns:1.25fr 1fr;gap:10px;margin-top:auto;padding-top:14px}
+.bb{display:flex;align-items:center;justify-content:center;gap:10px;min-height:84px;border-radius:18px;border:2px solid var(--rule);background:var(--sheet);color:var(--ink);padding:8px 10px}
+.bb:hover{border-color:var(--ink)}
+.bb .t{display:flex;flex-direction:column;align-items:flex-start;line-height:1.25}
+.bb .t b{font-family:var(--deva);font-size:1.25rem;font-weight:600}
+.bb .t small{font-size:.8125rem;color:var(--muted);font-weight:500}
+.bb.pri{background:var(--ink);border-color:var(--ink);color:#fff}
+.bb.pri small{color:#C9D0F2}
+.bb svg{width:26px;height:26px;flex:none}
+
+/* targeted change */
+.rb.pick{cursor:pointer;grid-template-columns:minmax(0,.85fr) minmax(0,1.3fr) 26px;border-radius:10px;margin:0 -8px;padding:10px 8px}
+.rb.pick:hover{background:#F3F6F4}
+.rb.pick .pen{width:22px;height:22px;color:#9FB0A7;align-self:center}
+.rb.pick.sel{background:var(--ink-wash);border-bottom-color:transparent;box-shadow:inset 0 0 0 2px var(--ink)}
+.rb.pick.sel .pen{color:var(--ink)}
+.reask{margin-top:10px;font-size:.9375rem;color:var(--ink);font-weight:600;display:flex;gap:8px;align-items:center}
+.reask svg{width:20px;height:20px}
+
+/* confirm */
+.confirm{margin-top:auto;margin-bottom:auto;background:var(--sheet);border:1px solid var(--rule);border-radius:22px;padding:24px 18px 18px;text-align:center}
+.confirm .bin{width:64px;height:64px;border-radius:50%;background:var(--wall);display:grid;place-items:center;margin:0 auto 10px;color:var(--text)}
+.confirm .bin svg{width:32px;height:32px}
+.confirm .dv{font-family:var(--deva);font-size:2rem;font-weight:700;line-height:1.4;color:var(--text);display:block}
+.confirm .ro{color:var(--muted);font-weight:500}
+.confirm .sub{margin:12px 0 18px;font-size:1rem;color:var(--muted)}
+.confirm .sub span{display:block;font-family:var(--deva);color:var(--text);font-size:1.0625rem}
+.confirm .btn2{grid-template-columns:1fr 1fr;padding-top:0}
+.after{margin-top:12px;background:var(--sheet);border:1.5px dashed #9FB0A7;border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:10px;font-size:.875rem;color:var(--muted)}
+.after b{color:var(--text)}
+.after .mini{margin-left:auto;background:var(--ink);color:#fff;border-radius:10px;padding:8px 10px;font-weight:600;font-size:.8125rem;white-space:nowrap;border:0}
+
+/* token */
+.token-board{display:flex;justify-content:center;align-items:center;margin:16px 0;padding:26px 10px 18px;background:var(--board);border-radius:20px;box-shadow:inset 0 0 0 1px var(--board-line),0 24px 48px -28px rgba(23,33,29,.55)}
+.token-board .led{font-size:9rem;background:transparent;box-shadow:none;padding:0}
+.sent{display:flex;gap:12px;align-items:flex-start}
+.sent .tick{width:40px;height:40px;border-radius:50%;background:var(--yes-wash);color:var(--yes);display:grid;place-items:center;flex:none;margin-top:6px}
+.sent .tick svg{width:22px;height:22px}
+.waitnote{background:var(--sheet);border:1px solid var(--rule);border-radius:14px;padding:12px 14px;font-size:.9375rem;color:var(--muted);display:flex;gap:10px;align-items:center;margin-top:auto}
+.waitnote svg{width:24px;height:24px;color:var(--ink);flex:none}
+.waitnote span[lang]{display:block;color:var(--text);font-size:1rem}
+
+/* post visit */
+.pv{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.pv .bb{flex-direction:column;min-height:104px;gap:4px}
+.pv .bb .t{align-items:center}
+.pv .bb svg{width:30px;height:30px}
+.askbox{background:var(--sheet);border:1px solid var(--rule);border-radius:16px;padding:12px;margin-top:12px}
+.qa{padding:4px 2px 12px}
+.qa .me{font-family:var(--voice);font-style:italic;font-size:1.1875rem;color:var(--text);padding-left:10px;border-left:3px solid var(--rule)}
+.qa .dr{margin-top:10px;background:var(--ink-wash);border-radius:12px;padding:9px 12px;color:var(--ink)}
+.qa .dr small{display:block;font-size:.75rem;font-weight:600;color:var(--muted)}
+.qa .dr span{font-weight:600;font-size:1rem;line-height:1.4}
+.qa .dr .dv{font-family:var(--deva);display:block;font-size:.9375rem;font-weight:600}
+.field{display:flex;gap:8px;align-items:stretch}
+.field .in{flex:1;border:2px solid var(--rule);border-radius:12px;padding:10px 12px;font-size:1.0625rem;color:#7C8A83;display:flex;align-items:center;min-height:56px;background:#fff}
+.field .in:focus-within{border-color:var(--ink)}
+.field input{border:0;outline:0;font:inherit;width:100%;color:var(--text);background:transparent}
+.field .mic{width:56px;border-radius:12px;background:var(--ink);color:#fff;border:0;display:grid;place-items:center}
+.field .mic svg{width:24px;height:24px}
+
+/* age + sex */
+.lbl{font-size:.9375rem;font-weight:600;color:var(--muted);margin:16px 0 8px;display:flex;justify-content:space-between}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:58px;min-width:58px;padding:6px 14px;border-radius:14px;border:2px solid var(--rule);background:var(--sheet);font-size:1.25rem;font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.chip:hover{border-color:var(--ink)}
+.chip.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.chip.sx{display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.25;flex:1}
+.chip.sx b{font-family:var(--deva);font-weight:600;font-size:1.1875rem}
+.chip.sx small{font-size:.75rem;font-weight:500;color:var(--muted)}
+.chip.sx.on small{color:#C9D0F2}
+.skip{margin-top:auto;display:flex;align-items:center;justify-content:center;gap:10px;min-height:64px;border-radius:99px;border:2px dashed #9FB0A7;background:transparent;color:var(--text);font-weight:600;font-size:1.0625rem}
+.skip span[lang]{font-weight:600}
+
+/* ------------------------------------------------ desktop frames */
+.desk-wrap{width:100%;overflow:hidden}
+.browser{width:1280px;background:var(--sheet);border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px var(--rule),0 40px 80px -48px rgba(23,33,29,.55);transform-origin:top left}
+.chrome{height:36px;background:#D5DFD9;display:flex;align-items:center;gap:8px;padding:0 14px}
+.chrome i{width:11px;height:11px;border-radius:50%;background:#AFC0B7}
+.chrome .url{margin-left:18px;background:#EDF2EF;border-radius:6px;font-size:.8125rem;color:var(--muted);padding:3px 14px;width:420px}
+.topbar{display:flex;align-items:center;gap:24px;padding:0 24px;height:60px;background:var(--sheet);border-bottom:1px solid var(--rule)}
+.nav{display:flex;align-self:stretch;gap:4px;flex:1}
+.nav .role{align-self:center;font-size:.8125rem;color:var(--muted);font-weight:600;margin-right:8px}
+.nav a{display:flex;align-items:center;gap:7px;padding:0 13px;font-weight:600;color:var(--text);text-decoration:none;border-bottom:3px solid transparent;border-top:3px solid transparent}
+.nav a.on{color:var(--ink);border-bottom-color:var(--ink)}
+.nav .sep{width:1px;background:var(--rule);margin:16px 10px}
+.count{display:inline-grid;place-items:center;min-width:21px;height:21px;padding:0 6px;border-radius:99px;background:var(--alarm);color:#fff;font-size:.75rem;font-weight:700}
+.utils{display:flex;gap:16px;font-size:.875rem;color:var(--muted);font-weight:500}
+
+.desk{display:grid;grid-template-columns:330px 1fr;background:var(--wall)}
+.board{background:var(--board);color:var(--board-text);padding:20px 0}
+.board-title{display:flex;justify-content:space-between;font-size:.9375rem;font-weight:600;padding:0 20px 14px;border-bottom:1px solid var(--board-line)}
+.board-title small{font-weight:500;color:#8FA197}
+.tok{position:relative;display:flex;gap:16px;align-items:flex-start;padding:16px 20px 16px 18px;border-bottom:1px solid var(--board-line);cursor:pointer;width:100%;background:none;border-left:0;border-right:0;border-top:0;text-align:left;color:inherit}
+.tok:hover{background:var(--board-raise)}
+.tok.sel{background:var(--board-raise)}
+.tok.sel::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--led)}
+.tok .led{font-size:2.8rem;background:transparent;box-shadow:none;padding:0;min-width:1.1em;margin-top:-2px}
+.tok-m{display:flex;flex-direction:column;gap:7px;min-width:0;flex:1}
+.tok-c{font-size:1rem;color:#EDF3EF;line-height:1.35;font-weight:500}
+.tok-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.bchip{font-size:.8125rem;font-weight:600;color:#DCE6E0;background:#2C3B34;border-radius:5px;padding:1px 8px;white-space:nowrap}
+.wait{font-size:.8125rem;color:#9FB2A8;font-weight:500;display:flex;align-items:center;gap:5px}
+.wait svg{width:13px;height:13px}
+.ret{display:inline-flex;align-items:center;gap:6px;font-size:.8125rem;color:#9FD3E6;font-weight:600}
+.ret::before{content:"";width:9px;height:9px;border-radius:50%;background:#5FB8D9;box-shadow:0 0 0 3px rgba(95,184,217,.2)}
+.badge{display:inline-block;padding:1px 8px;border-radius:5px;font-size:.8125rem;font-weight:700;white-space:nowrap}
+.badge.flag{background:#D9372A;color:#fff}
+.badge.ai{background:var(--ink-wash);color:var(--ink);font-weight:600}
+.board-legend{padding:16px 20px;font-size:.8125rem;color:#8FA197;line-height:1.6}
+
+.sheetcol{padding:28px 36px 48px}
+.parcha{background:var(--sheet);border:1px solid var(--rule);border-radius:6px;box-shadow:0 1px 0 var(--wall-deep),0 18px 40px -24px rgba(23,33,29,.28)}
+.sheet-head{display:flex;gap:18px;align-items:center;padding:22px 28px 16px}
+.sheet-head .led{font-size:3.2rem;padding:.12em .28em .04em;border-radius:6px}
+.sheet-title{font-size:1.5rem;letter-spacing:-.01em}
+.meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
+.meta span{background:var(--wall);padding:1px 9px;border-radius:5px;font-size:.875rem;font-weight:600;color:var(--text)}
+.meta .ret{color:#1F6A86;background:#E1F1F7}
+.meta .ret::before{background:#2D8DB3;box-shadow:none}
+.gaps{display:flex;align-items:center;gap:6px;padding:10px 28px;background:#FFF8E1;border-top:1px solid #F1E2B0;border-bottom:1px solid #F1E2B0;font-size:.9375rem}
+.gaps b{color:var(--check);margin-right:6px}
+.gaps a{color:var(--check);font-weight:600;text-decoration:underline;text-underline-offset:3px;text-decoration-color:rgba(110,68,0,.35);padding:2px 4px;border-radius:4px}
+.gaps a:hover{background:var(--check-wash)}
+.gaps .dot{color:#C9A85A}
+.asked{padding:14px 28px 16px;border-bottom:1px solid var(--rule-soft);display:grid;grid-template-columns:150px 1fr;gap:4px 20px}
+.asked h3{font-size:.9375rem;color:var(--text);font-weight:700;padding-top:3px}
+.asked h3 small{display:block;font-size:.75rem;color:var(--muted);font-weight:500;line-height:1.4;margin-top:3px}
+.asked ul{margin:0;padding:0;list-style:none;display:grid;gap:4px}
+.asked li{font-family:var(--voice);font-style:italic;font-size:1.125rem;color:var(--text)}
+.asked li small{font-family:var(--ui);font-style:normal;font-size:.8125rem;color:var(--muted);margin-left:8px}
+.complaint{padding:14px 28px 16px;background:var(--ink-wash);border-bottom:1px solid var(--rule-soft)}
+.complaint h3{font-size:.8125rem;color:var(--ink);font-weight:600}
+.complaint p{font-size:1.875rem;font-weight:700;color:var(--ink);letter-spacing:-.01em;line-height:1.2}
+.complaint .voice{font-size:1rem;font-weight:400;color:var(--muted);margin-top:4px;letter-spacing:0}
+.lines{list-style:none;margin:0;padding:4px 0 10px}
+.line{display:grid;grid-template-columns:250px 1fr 140px;gap:2px 24px;align-items:baseline;padding:10px 28px;border-top:1px solid var(--rule-soft);position:relative}
+.line:first-child{border-top:0}
+.qq{font-weight:600;font-size:.9375rem;color:var(--text);line-height:1.35}
+.qq .badge{margin-top:6px}
+.cleaned{font-size:1.25rem;font-weight:600;color:var(--ink);line-height:1.3}
+.quote{margin-top:3px;font-size:.875rem;color:var(--muted)}
+.quote .voice{font-size:.9375rem;color:#56625D}
+.st{justify-self:end;display:flex;gap:6px}
+.pill{font-size:.8125rem;font-weight:700;padding:2px 9px;border-radius:5px;white-space:nowrap}
+.pill.denied{background:var(--sheet);color:var(--text);box-shadow:inset 0 0 0 1.5px var(--text)}
+.pill.dk{background:var(--check-wash);color:var(--check)}
+.pill.na{background:var(--wall);color:var(--muted)}
+.pill.nc{background:#E0A100;color:#2B1C00}
+.line.denied .cleaned{color:var(--text)}
+.line.needs{background:#FFF8E1}
+.line.needs::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:#E0A100}
+.line.na .cleaned{color:var(--muted);font-weight:500;font-size:1.0625rem}
+.line.ai{background:#FAFBFE}
+.line.flash{animation:flash 1.2s ease-out}
+@keyframes flash{0%{box-shadow:inset 0 0 0 3px var(--check)}100%{box-shadow:inset 0 0 0 3px transparent}}
+
+/* nurse */
+.npage{display:grid;grid-template-columns:1fr 360px;gap:28px;padding:28px 32px 48px;background:var(--wall);align-items:start}
+.npage h2{font-size:1.5rem;margin-bottom:16px}
+.alert{background:var(--sheet);border:1px solid var(--rule);border-radius:6px;padding:22px 26px 24px;margin-bottom:18px;position:relative;overflow:hidden}
+.alert::before{content:"";position:absolute;left:0;top:0;bottom:0;width:6px;background:var(--alarm)}
+.alert.uns::before{background:repeating-linear-gradient(180deg,var(--alarm) 0 10px,#E8B4AE 10px 16px)}
+.ahead{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.ahead .led{font-size:2rem}
+.ahead h3{font-size:1.375rem}
+.ahead .wait{color:var(--muted);font-size:.9375rem;margin-left:auto}
+.ahead .wait svg{width:16px;height:16px}
+.matched{margin-top:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.matched b{font-size:1.0625rem}
+.term{background:var(--alarm-wash);color:var(--alarm);font-weight:700;padding:2px 10px;border-radius:5px;font-size:.9375rem}
+.term.u{background:var(--unsure-wash);color:var(--unsure)}
+.utag{background:var(--unsure-wash);color:var(--unsure);box-shadow:inset 0 0 0 1.5px #A9B4AF;font-weight:700;font-size:.8125rem;padding:2px 9px;border-radius:5px}
+.aq{margin-top:14px}
+.aq small{font-size:.8125rem;color:var(--muted);font-weight:600}
+.aq .voice{display:block;font-size:1.625rem;line-height:1.3;color:var(--text)}
+.aq .voice mark{background:linear-gradient(transparent 62%,#F6D3CF 62%);color:inherit}
+.aq .voice mark.u{background:linear-gradient(transparent 62%,#D8DEDB 62%)}
+.ameta{font-size:.875rem;color:var(--muted);margin-top:6px}
+.acts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:20px}
+.act{display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;padding:12px 16px;border-radius:10px;border:1.5px solid var(--rule);background:var(--sheet);min-height:72px}
+.act b{font-size:1.0625rem;color:var(--ink)}
+.act small{font-size:.8125rem;color:var(--muted);line-height:1.35}
+.act:hover{border-color:var(--ink);background:var(--ink-wash)}
+.act.er{background:var(--alarm);border-color:var(--alarm)}
+.act.er b,.act.er small{color:#fff}
+.act.er:hover{background:#8F1B12}
+.side .card{background:var(--sheet);border:1px solid var(--rule);border-radius:6px;padding:18px 20px;margin-bottom:16px}
+.side h3{font-size:1.0625rem;margin-bottom:10px}
+.log{list-style:none;margin:0;padding:0}
+.log li{display:grid;grid-template-columns:52px 1fr;gap:10px;padding:9px 0;border-top:1px solid var(--rule-soft);font-size:.9375rem;line-height:1.4}
+.log li:first-child{border-top:0}
+.log time{font-variant-numeric:tabular-nums;font-weight:700;color:var(--ink)}
+.log span small{display:block;color:var(--muted);font-size:.8125rem}
+.side .in{border:1.5px solid var(--rule);border-radius:8px;padding:10px 12px;color:#7C8A83;font-size:.9375rem;margin-bottom:10px}
+.side .sbtn{border:1.5px solid var(--rule);background:var(--sheet);color:var(--ink);font-weight:600;border-radius:10px;padding:8px 14px}
+
+/* one section at a time */
+body.solo .section{display:none}
+body.solo .section.show{display:block}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important}}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-pulse" viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 13h11l3-6 5 12 4-15 4 13 3-4h14"/></symbol>
+    <symbol id="i-replay" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10v5h3l4 4V6L6 10H3z" fill="currentColor" stroke="none"/><path d="M14 9a4 4 0 0 1 0 6"/><path d="M17 6a8 8 0 0 1 0 12"/></symbol>
+    <symbol id="i-spk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9v6h3l5 4V5L7 9H4z" fill="currentColor" stroke="none"/><path d="M16 9a4 4 0 0 1 0 6"/><path d="M19 6a8 8 0 0 1 0 12"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" stroke="none"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+    <symbol id="i-hand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12V5a1.5 1.5 0 0 1 3 0v6m0-1V3.5a1.5 1.5 0 0 1 3 0V10m0-.5V5a1.5 1.5 0 0 1 3 0v8c0 4-2.5 8-7 8-3 0-4.5-2-6-4.5L3 13a1.6 1.6 0 0 1 2.6-1.8L8 14"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></symbol>
+    <symbol id="i-person" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="7.5" r="3.5"/><path d="M5 20.5c.8-4 3.6-6 7-6s6.2 2 7 6"/></symbol>
+    <symbol id="i-family" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8" cy="7" r="3"/><circle cx="17" cy="9" r="2.4"/><path d="M2.5 20c.6-4 2.7-6 5.5-6s4.9 2 5.5 6M13.5 20c.4-3 1.6-4.6 3.5-4.6s3.1 1.6 3.5 4.6"/></symbol>
+    <symbol id="i-bin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-board" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M9 21h6M12 17v4M10 8v5M14 8h-2v5h2"/></symbol>
+    <symbol id="i-ask" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4V5z"/><path d="M10 9a2 2 0 1 1 2.6 1.9c-.4.2-.6.5-.6 1v.4M12 14v.2"/></symbol>
+    <symbol id="i-steady" viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M2 8h28"/><path d="M2 16h28" opacity=".35"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16c3 0 3-9 6-9s3 9 6 9 3-9 6-9 3 9 6 9 3-4 4-4"/></symbol>
+  </defs>
+</svg>
+
+<header class="mast">
+  <div class="mast-in">
+    <h1><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz v2</h1>
+    <p class="intro"><b>Design mockup for approval, not the working app.</b> Each frame names the items from the merged plan it shows (A = flow bugs, B = patient kiosk, C = doctor and nurse). Buttons respond to clicks so you can feel the states.</p>
+  </div>
+  <nav class="mast-nav" aria-label="Storyboard sections">
+    <a href="#patient" data-s="patient"><span class="led"><span class="g">8</span><span class="n">1</span></span>Patient</a>
+    <a href="#doctor" data-s="doctor"><span class="led"><span class="g">8</span><span class="n">2</span></span>Doctor</a>
+    <a href="#nurse" data-s="nurse"><span class="led"><span class="g">8</span><span class="n">3</span></span>Nurse</a>
+  </nav>
+</header>
+
+<!-- ============================================================ PATIENT -->
+<section class="section" id="patient">
+  <div class="sec-head">
+    <span class="led"><span class="g">8</span><span class="n">1</span></span>
+    <h2>Patient kiosk, in the order a patient meets it</h2>
+    <p>Phone frames at 375 px. Frames 1 to 6 and 8 to 11 follow the fever patient; frame 7 is the family member speaking for the chest-pain patient. Hindi is shown in Devanagari, large, with Roman Hindi beneath, so the screen matches the voice.</p>
+  </div>
+  <div class="rules"><span>No red flag on any patient screen</span><span>No diagnosis</span><span>Every step has Phir se suniye</span><span>Answer icons only on the patient side</span></div>
+
+  <div class="frames">
+
+    <!-- 1 language -->
+    <figure class="frame" style="margin:0">
+      <div class="phone"><div class="scr" lang="en">
+        <div class="ph-top"><span class="mark"><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz</span>
+          <button class="replay"><svg><use href="#i-replay"/></svg>Phir se suniye</button></div>
+        <p class="say"><span class="dv" lang="hi">कौनसी भाषा?</span><span class="ro">Kaunsi bhasha?</span></p>
+        <div class="tiles" data-speak>
+          <button class="tile speaking"><svg class="spk"><use href="#i-spk"/></svg><span class="nat" lang="hi">हिन्दी</span><span class="eng">Hindi</span></button>
+          <button class="tile"><svg class="spk"><use href="#i-spk"/></svg><span class="nat" lang="mr">मराठी</span><span class="eng">Marathi</span></button>
+          <button class="tile"><svg class="spk"><use href="#i-spk"/></svg><span class="nat" lang="te">తెలుగు</span><span class="eng">Telugu</span></button>
+          <button class="tile"><svg class="spk"><use href="#i-spk"/></svg><span class="nat" lang="bn">বাংলা</span><span class="eng">Bengali</span></button>
+          <button class="tile"><svg class="spk"><use href="#i-spk"/></svg><span class="nat">English</span><span class="eng">English</span></button>
+        </div>
+        <div class="turn listen" style="margin-top:auto"><span class="ic"><svg><use href="#i-mic"/></svg></span><span><b>Boliye ya dabaiye</b><small>Say your language, or tap it</small></span></div>
+      </div></div>
+      <figcaption class="cap"><span class="led"><span class="g">88</span><span class="n">1</span></span><h3>Language tiles that speak</h3><p>Tapping or focusing a tile says its name aloud first (Hindi is speaking here). No text box on this step.</p><p class="plan">Plan B8, B9, B12</p></figcaption>
+    </figure>
+
+    <!-- 2 who -->
+    <figure class="frame" style="margin:0">
+      <div class="phone"><div class="scr" lang="hi">
+        <div class="ph-top"><span class="mark"><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz</span>
+          <button class="replay"><svg><use href="#i-replay"/></svg>Phir se suniye</button></div>
+        <p class="say"><span class="dv">आप पेशेंट हैं या परिवार से?</span><span class="ro">Aap patient hain ya parivaar se?</span></p>
+        <div class="tiles" style="grid-template-columns:1fr" data-pick>
+          <button class="tile wide picked"><span class="glyph"><svg><use href="#i-person"/></svg></span><span><span class="nat">मैं पेशेंट हूँ</span><br><span class="eng">Main patient hoon</span></span></button>
+          <button class="tile wide"><span class="glyph"><svg><use href="#i-family"/></svg></span><span><span class="nat">परिवार से</span><br><span class="eng">Parivaar se</span></span></button>
+        </div>
+        <div class="turn listen"><span class="ic"><svg><use href="#i-mic"/></svg></span><span><b lang="hi">अब बोलिए</b><small>Ab boliye, ya dabaiye</small></span></div>
+      </div></div>
+      <figcaption class="cap"><span class="led"><span class="g">88</span><span class="n">2</span></span><h3>Patient or family</h3><p>Picture plus words, so the choice works without reading. The answer changes later wording ("unki" instead of "aapki").</p><p class="plan">Plan B7, B8</p></figcaption>
+    </figure>
+
+    <!-- 3 listening -->
+    <figure class="frame" style="margin:0">
+      <div class="phone"><div class="scr" lang="hi">
+        <div class="ph-top"><span class="mark"><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz</span>
+          <button class="replay"><svg><use href="#i-replay"/></svg>Phir se suniye</button></div>
+        <p class="say"><span class="dv">अपनी तकलीफ़ बताइए।</span><span class="ro">Apni takleef bataiye.</span></p>
+        <p class="live" lang="en">Teen din se bukhar hai<span class="caret"></span></p>
+        <div class="turn listen big" style="margin-top:auto"><span class="ic"><svg><use href="#i-mic"/></svg></span><span><b lang="hi">अब बोलिए</b><small>Ab boliye. Nabz sun raha hai.</small></span></div>
+        <p class="earcon"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>Short tone when the mic opens. Waits 1.5 s after the last word.</p>
+      </div></div>
+      <figcaption class="cap"><span class="led"><span class="g">88</span><span class="n">3</span></span><h3>"Ab boliye": your turn</h3><p>A big pulsing mic banner, an earcon, and the live transcript in the patient's own words. A pause does not end the turn.</p><p class="plan">Plan B4</p></figcaption>
+    </figure>
+
+    <!-- 4 yes/no -->
+    <figure class="frame" style="margin:0">
+      <div class="phone"><div class="scr" lang="hi">
+        <div class="ph-top"><span class="mark"><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz</span>
+          <button class="replay"><svg><use href="#i-replay"/></svg>Phir se suniye</button></div>
+        <div class="dots" aria-label="Question 2 of 5"><i class="done"></i><i class="now"></i><i></i><i></i><i></i></div>
+        <p class="say"><span class="dv">आपको ठंड लगती है?</span><span class="ro">Aapko thand lagti hai?</span></p>
+        <div class="ans" data-pick>
+          <button class="a yes"><span class="sym"><svg><use href="#i-check"/></svg></span><span class="w">हाँ</span><span class="r">Haan</span></button>
+          <button class="a no"><span class="sym"><svg><use href="#i-x"/></svg></span><span class="w">नहीं</span><span class="r">Nahi</span></button>
+          <button class="a dk"><span class="sym">?</span><span class="w">पता नहीं</span><span class="r">Pata nahi</span></button>
+        </div>
+        <div class="turn listen"><span class="ic"><svg><use href="#i-mic"/></svg></span><span><b lang="hi">अब बोलिए</b><small>Ab boliye, ya button dabaiye</small></span></div>
+      </div></div>
+      <figcaption class="cap"><span class="led"><span class="g">88</span><span class="n">4</span></span><h3>Yes / no question</h3><p>Progress dots (question 2 of 5). ✓ ✗ ? each with its own icon, shape and tint, all the same size so no answer is nudged.</p><p class="plan">Plan A2, B5, B6, B7</p></figcaption>
+    </figure>
+
+    <!-- 5 either/or -->
+    <figure class="frame" style="margin:0">
+      <div class="phone"><div class="scr" lang="hi">
+        <div class="ph-top"><span class="mark"><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz</span>
+          <button class="replay"><svg><use href="#i-replay"/></svg>Phir se suniye</button></div>
+        <div class="dots" aria-label="Question 1 of 5"><i class="now"></i><i></i><i></i><i></i><i></i><small>Bas 5 sawaal aur</small></div>
+        <p class="say md"><span class="dv">बुखार लगातार रहता है या कभी आता कभी जाता है?</span><span class="ro">Bukhar lagataar rehta hai ya kabhi aata kabhi jaata hai?</span></p>
+        <div class="ans two" data-pick>
+          <button class="a opt"><span class="sym"><svg viewBox="0 0 32 24"><use href="#i-steady"/></svg></span><span class="w">लगातार</span><span class="r">Lagataar</span></button>
+          <button class="a opt picked"><span class="sym"><svg viewBox="0 0 32 24"><use href="#i-wave"/></svg></span><span class="w">आता-जाता</span><span class="r">Aata-jaata</span></button>
+        </div>
+        <div class="turn listen"><span class="ic"><svg><use href="#i-mic"/></svg></span><span><b lang="hi">अब बोलिए</b><small>Ab boliye, ya button dabaiye</small></span></div>
+      </div></div>
+      <figcaption class="cap"><span class="led"><span class="g">88</span><span class="n">5</span></span><h3>Either/or question (f2)</h3><p>The two options become the buttons; Haan / Nahi would make no sense here. This is the first question, so Nabz says "Bas 5 sawaal aur" once.</p><p class="plan">Plan A2, B5, B7</p></figcaption>
+    </figure>
+
+    <!-- 6 speaking -->
+    <figure class="frame" style="margin:0">
+      <div class="phone"><div class="scr" lang="hi">
+        <div class="ph-top"><span class="mark"><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz</span>
+          <button class="replay"><svg><use href="#i-replay"/></svg>Phir se suniye</button></div>
+        <div class="dots" aria-label="Question 3 of 5"><i class="done"></i><i class="done"></i><i class="now"></i><i></i><i></i></div>
+        <p class="say" aria-live="polite"><span class="dv">बदन में दर्द है?</span><span class="ro">Badan mein dard hai?</span></p>
+        <div class="turn speak" style="margin-top:auto" data-chup-state><span class="ic"><span class="bars"><i></i><i></i><i></i><i></i><i></i></span></span><span><b lang="hi">नबज़ बोल रहा है</b><small>Nabz bol raha hai</small></span></div>
+        <button class="chup" data-chup><svg><use href="#i-hand"/></svg><span lang="hi">चुप कराइए / बोलना है<small>Chup karaiye / Bolna hai</small></span></button>
+      </div></div>
+      <figcaption class="cap"><span class="led"><span class="g">88</span><span class="n">6</span></span><h3>"Nabz bol raha hai"</h3><p>While Nabz speaks, the screen says so, and one big button stops it so the patient can talk. Tap it to see the switch to listening.</p><p class="plan">Plan B4, B12 (aria-live on Nabz's line)</p></figcaption>
+    </figure>
+
+    <!-- 7 readback family -->
+    <figure class="frame" style="margin:0">
+      <div class="phone"><div class="scr" lang="hi">
+        <div class="ph-top"><span class="mark"><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz</span>
+          <button class="replay"><svg><use href="#i-replay"/></svg>Phir se suniye</button></div>
+        <div class="family"><svg><use href="#i-family"/></svg><span><span class="dv">आप उनकी तरफ़ से बता रहे हैं।</span><span class="ro">Aap unki taraf se bata rahe hain.</span></span></div>
+        <p class="say md"><span class="dv">आपने बताया:</span><span class="ro">Aapne bataya:</span></p>
+        <dl class="slip">
+          <div class="rb"><dt>Takleef</dt><dd>Seene mein dard, saans phool rahi hai</dd></div>
+          <div class="rb"><dt>Pasina</dt><dd>Haan, bahut</dd></div>
+        </dl>
+        <p class="say md" style="margin-top:14px"><span class="dv">सही है?</span><span class="ro">Sahi hai?</span></p>
+        <div class="btn2" data-pick>
+          <button class="bb pri"><svg><use href="#i-check"/></svg><span class="t"><b>हाँ, सही है</b><small>Haan, sahi hai</small></span></button>
+          <button class="bb"><svg><use href="#i-pen"/></svg><span class="t"><b>बदलो</b><small>Badlo</small></span></button>
+        </div>
+      </div></div>
+      <figcaption class="cap"><span class="led"><span class="g">88</span><span class="n">7</span></span><h3>Read-back, family member</h3><p>The family cue comes before the list. The only buttons are "Haan, sahi hai" and "Badlo". The chest-pain words appear as said, with no flag or warning.</p><p class="plan">Plan A2, B11</p></figcaption>
+    </figure>
+
+    <!-- 8 badlo -->
+    <figure class="frame" style="margin:0">
+      <div class="phone"><div class="scr" lang="hi">
+        <div class="ph-top"><span class="mark"><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz</span>
+          <button class="replay"><svg><use href="#i-replay"/></svg>Phir se suniye</button></div>
+        <p class="say md"><span class="dv">कौनसी बात बदलनी है?</span><span class="ro">Kaunsi baat badalni hai? Us par dabaiye.</span></p>
+        <dl class="slip" data-rows>
+          <div class="rb pick"><dt>Takleef</dt><dd>Teen din se bukhar</dd><svg class="pen"><use href="#i-pen"/></svg></div>
+          <div class="rb pick"><dt>Bukhar ka tarika</dt><dd>Aata-jaata</dd><svg class="pen"><use href="#i-pen"/></svg></div>
+          <div class="rb pick"><dt>Thand</dt><dd>Haan, raat ko</dd><svg class="pen"><use href="#i-pen"/></svg></div>
+          <div class="rb pick"><dt>Badan dard</dt><dd>Thoda sa</dd><svg class="pen"><use href="#i-pen"/></svg></div>
+          <div class="rb pick sel"><dt>Safar</dt><dd>Nahi</dd><svg class="pen"><use href="#i-pen"/></svg></div>
+          <div class="rb pick"><dt>Dawai li</dt><dd>Pata nahi, mummy ne di thi</dd><svg class="pen"><use href="#i-pen"/></svg></div>
+        </dl>
+        <p class="reask"><svg><use href="#i-replay"/></svg><span data-reask>Nabz sirf "Safar" wala sawaal phir se poochhega.</span></p>
+      </div></div>
+      <figcaption class="cap"><span class="led"><span class="g">88</span><span class="n">8</span></span><h3>"Badlo": change one row</h3><p>The patient taps the row that is wrong and Nabz re-asks only that question. Try tapping a different row.</p><p class="plan">Plan B10</p></figcaption>
+    </figure>
+
+    <!-- 9 delete confirm -->
+    <figure class="frame" style="margin:0">
+      <div class="phone"><div class="scr" lang="hi">
+        <div class="ph-top"><span class="mark"><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz</span>
+          <button class="replay"><svg><use href="#i-replay"/></svg>Phir se suniye</button></div>
+        <div class="confirm">
+          <span class="bin"><svg><use href="#i-bin"/></svg></span>
+          <span class="dv">सब मिटा दें?</span><span class="ro">Sab mita dein?</span>
+          <p class="sub"><span>आपका नोट डॉक्टर को नहीं जाएगा।</span>Aapka note doctor ko nahi jayega.</p>
+          <div class="btn2">
+            <button class="bb"><span class="t"><b>हाँ, मिटा दें</b><small>Haan, mita dein</small></span></button>
+            <button class="bb pri"><span class="t"><b>नहीं, रखिए</b><small>Nahi, rakhiye</small></span></button>
+          </div>
+        </div>
+        <div class="after"><span><b>After deleting:</b> "Sab mita diya gaya."</span><button class="mini">Phir se shuru karein</button></div>
+      </div></div>
+      <figcaption class="cap"><span class="led"><span class="g">88</span><span class="n">9</span></span><h3>"Sab mita dein?"</h3><p>A spoken "nahi" at submit no longer deletes at once; Nabz asks again. Keeping the note is the default button. After a delete, a restart button.</p><p class="plan">Plan A1</p></figcaption>
+    </figure>
+
+    <!-- 10 token -->
+    <figure class="frame" style="margin:0">
+      <div class="phone"><div class="scr" lang="hi">
+        <div class="ph-top"><span class="mark"><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz</span>
+          <button class="replay"><svg><use href="#i-replay"/></svg>Phir se suniye</button></div>
+        <div class="sent">
+          <p class="say md" style="margin:0"><span class="dv">आपका नोट डॉक्टर को भेज&nbsp;दिया।</span><span class="ro">Aapka note doctor ko bhej diya.</span></p></div>
+        <div class="token-board"><span class="led"><span class="g">8</span><span class="n">1</span></span></div>
+        <p class="say md" style="margin:0"><span class="dv">बोर्ड पर अपना नंबर देखिए।</span><span class="ro">Board par apna number dekhiye.</span></p>
+        <div class="waitnote"><svg><use href="#i-clock"/></svg><span><span lang="hi">पर्चा आने पर यहीं सुन सकते हैं।</span>Parcha aane par yahin sun sakte hain.</span></div>
+      </div></div>
+      <figcaption class="cap"><span class="led"><span class="g">88</span><span class="n">10</span></span><h3>Note sent, token shown</h3><p>Says plainly that the note went to the doctor. The stale, prefilled token input is gone, and Suniye / Poochiye wait for the prescription.</p><p class="plan">Plan A3</p></figcaption>
+    </figure>
+
+    <!-- 11 post visit -->
+    <figure class="frame" style="margin:0">
+      <div class="phone"><div class="scr" lang="hi">
+        <div class="ph-top"><span class="mark"><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz</span>
+          <span class="led" style="font-size:1.6rem"><span class="g">8</span><span class="n">1</span></span></div>
+        <p class="say md"><span class="dv">डॉक्टर का पर्चा आ गया।</span><span class="ro">Doctor ka parcha aa gaya.</span></p>
+        <div class="pv">
+          <button class="bb pri"><svg><use href="#i-spk"/></svg><span class="t"><b>सुनिए</b><small>Suniye</small></span></button>
+          <button class="bb" style="border-color:var(--ink)"><svg><use href="#i-ask"/></svg><span class="t"><b>पूछिए</b><small>Poochiye</small></span></button>
+        </div>
+        <div class="askbox">
+          <div class="qa">
+            <p class="me" lang="en">Yeh Paracetamol kyun?</p>
+            <div class="dr"><small>Doctor ne likha</small><span lang="en">“Paracetamol 500, bukhar ho tab, din mein 3 baar.”</span></div>
+          </div>
+          <div class="field"><label class="in"><input placeholder="Apna sawaal likhiye" aria-label="Apna sawaal likhiye"></label><button class="mic" aria-label="Boliye"><svg><use href="#i-mic"/></svg></button></div>
+        </div>
+      </div></div>
+      <figcaption class="cap"><span class="led"><span class="g">88</span><span class="n">11</span></span><h3>After the visit: Suniye / Poochiye</h3><p>Shown only once the doctor sends the prescription. Answers quote the doctor. The question box is on the page, replacing the browser prompt.</p><p class="plan">Plan A3, C17 (questions go to the doctor's sheet)</p></figcaption>
+    </figure>
+
+    <!-- 12 age / sex -->
+    <figure class="frame" style="margin:0">
+      <div class="phone"><div class="scr" lang="hi">
+        <div class="ph-top"><span class="mark"><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz</span>
+          <button class="replay"><svg><use href="#i-replay"/></svg>Phir se suniye</button></div>
+        <p class="say md"><span class="dv">आपकी उम्र?</span><span class="ro">Aapki umar? Zaroori nahi.</span></p>
+        <p class="lbl" lang="en"><span>Umar (saal)</span></p>
+        <div class="chips" data-pick>
+          <button class="chip">&lt;5</button><button class="chip">5–17</button><button class="chip on">18–40</button><button class="chip">41–60</button><button class="chip">60+</button>
+        </div>
+        <p class="lbl" lang="en"><span>Aap</span></p>
+        <div class="chips" data-pick>
+          <button class="chip sx"><b>पुरुष</b><small>Purush</small></button>
+          <button class="chip sx on"><b>महिला</b><small>Mahila</small></button>
+          <button class="chip sx"><b>अन्य</b><small>Anya</small></button>
+        </div>
+        <button class="skip"><span lang="hi">छोड़िए</span> Chhodiye</button>
+      </div></div>
+      <figcaption class="cap"><span class="led"><span class="g">88</span><span class="n">12</span></span><h3>Optional age band and sex</h3><p>Bands, not exact age. One tap or "chhodiye" moves on. The answer appears on the queue chip, the sheet header and the nurse card.</p><p class="plan">Plan C14</p></figcaption>
+    </figure>
+
+  </div>
+</section>
+
+<!-- ============================================================ DOCTOR -->
+<section class="section" id="doctor">
+  <div class="sec-head">
+    <span class="led"><span class="g">8</span><span class="n">2</span></span>
+    <h2>Doctor: the 10-second glance</h2>
+    <p>Desktop at 1280 px, scaled to fit. The board stays in token order; waiting time is display only. The sheet keeps the doctor's own question order and adds nothing the doctor did not ask for, apart from the labelled AI row.</p>
+  </div>
+  <div class="rules"><span>Queue in token order 1, 2, 3</span><span>Waiting time never sorts</span><span>No hints, no diagnosis</span><span>Exact quote on every line</span></div>
+
+  <div class="desk-wrap" data-fit>
+  <div class="browser">
+    <div class="chrome"><i></i><i></i><i></i><span class="url">localhost:3000/#doctor:queue</span></div>
+    <div class="topbar">
+      <span class="mark"><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz</span>
+      <nav class="nav"><span class="role">Doctor</span><a class="on">Queue</a><a>Questions</a><a>Prescription</a><a>Red flags</a><span class="sep"></span><a>Nurse <span class="count">2</span></a></nav>
+      <div class="utils"><span>Demo</span><span>Settings</span><span>Patient link</span></div>
+    </div>
+    <div class="desk">
+      <aside class="board">
+        <p class="board-title">Queue (token order) <small>3 waiting</small></p>
+        <div data-toks>
+        <button class="tok"><span class="led"><span class="g">8</span><span class="n">1</span></span>
+          <span class="tok-m"><span class="tok-c">bukhar 3 din se</span>
+            <span class="tok-row"><span class="bchip">18–40</span><span class="bchip">F</span><span class="wait"><svg><use href="#i-clock"/></svg>waiting 24 min</span></span></span></button>
+        <button class="tok sel"><span class="led"><span class="g">8</span><span class="n">2</span></span>
+          <span class="tok-m"><span class="tok-c">pet dard 2 din se</span>
+            <span class="tok-row"><span class="bchip">41–60</span><span class="bchip">M</span><span class="wait"><svg><use href="#i-clock"/></svg>waiting 17 min</span></span>
+            <span class="tok-row"><span class="ret">Returning</span></span></span></button>
+        <button class="tok"><span class="led"><span class="g">8</span><span class="n">3</span></span>
+          <span class="tok-m"><span class="tok-c">seene mein dard; saans phoolna</span>
+            <span class="tok-row"><span class="bchip">60+</span><span class="bchip">M</span><span class="wait"><svg><use href="#i-clock"/></svg>waiting 6 min</span></span>
+            <span class="tok-row"><span class="badge flag">Red flag</span><span class="wait">nurse notified</span></span></span></button>
+        </div>
+        <p class="board-legend">Blue dot: seen here before. Age band and sex appear only if the patient chose to give them.</p>
+      </aside>
+
+      <div class="sheetcol">
+        <article class="parcha">
+          <header class="sheet-head">
+            <span class="led"><span class="g">8</span><span class="n">2</span></span>
+            <div><h3 class="sheet-title">Token 2 summary</h3>
+              <div class="meta"><span>41–60</span><span>Male</span><span>Hindi</span><span>Told by the patient</span><span>Waiting 17 min</span><span class="ret">Returning</span></div></div>
+          </header>
+          <div class="gaps"><b>Gaps:</b><a href="#ln-na" data-jump>1 not asked</a><span class="dot">·</span><a href="#ln-dk" data-jump>1 don't know</a><span class="dot">·</span><a href="#ln-nc" data-jump>1 needs check</a></div>
+          <div class="asked">
+            <h3>Patient asked<small>Nabz could not answer from your note, so it said you will explain.</small></h3>
+            <ul><li>“Pantoprazole khaane se pehle ya baad?” <small>Poochiye, after last visit</small></li><li>“Brufen phir se le sakta hoon?” <small>Poochiye, after last visit</small></li></ul>
+          </div>
+          <div class="complaint"><h3>Complaint</h3><p>Pet dard 2 din se</p><p class="voice">“Pet mein dard hai, do din se. Khoon nahi aaya.”</p></div>
+          <ol class="lines">
+            <li class="line"><div class="qq">Where is the stomach pain?</div>
+              <div><p class="cleaned">Above the navel</p><p class="quote"><span class="voice">“Naabhi ke upar.”</span></p></div><div class="st"></div></li>
+            <li class="line"><div class="qq">Since when is the stomach pain?</div>
+              <div><p class="cleaned">2 days</p><p class="quote"><span class="voice">“do din se”</span> (in complaint)</p></div><div class="st"></div></li>
+            <li class="line"><div class="qq">Is it related to food?</div>
+              <div><p class="cleaned">Yes, after food</p><p class="quote"><span class="voice">“Haan, khane ke baad.”</span></p></div><div class="st"></div></li>
+            <li class="line needs" id="ln-nc"><div class="qq">Any vomiting?</div>
+              <div><p class="cleaned">Once</p><p class="quote"><span class="voice">“Ek baar.”</span> No yes or no heard; Nabz did not fill one in.</p></div><div class="st"><span class="pill nc">Needs check</span></div></li>
+            <li class="line denied"><div class="qq">Any blood in stool or vomit?</div>
+              <div><p class="cleaned">No blood</p><p class="quote"><span class="voice">“Khoon nahi aaya.”</span> (in complaint)</p></div><div class="st"><span class="pill denied">Denied</span></div></li>
+            <li class="line"><div class="qq">Have painkillers been taken?</div>
+              <div><p class="cleaned">Yes, Brufen</p><p class="quote"><span class="voice">“Haan, Brufen li thi.”</span></p></div><div class="st"></div></li>
+            <li class="line" id="ln-dk"><div class="qq">Any diabetes or blood pressure?</div>
+              <div><p class="cleaned">Doesn't know</p><p class="quote"><span class="voice">“Pata nahi, kabhi check nahi karaya.”</span></p></div><div class="st"><span class="pill dk">Don't know</span></div></li>
+            <li class="line na" id="ln-na"><div class="qq">Any allergy to medicines?</div>
+              <div><p class="cleaned">Not asked: no answer after three tries</p></div><div class="st"><span class="pill na">Not asked</span></div></li>
+            <li class="line ai"><div class="qq">Does the pain wake you at night?<br><span class="badge ai">AI-suggested · not from your list</span></div>
+              <div><p class="cleaned">No</p><p class="quote"><span class="voice">“Nahi, raat ko theek rehta hai.”</span></p></div><div class="st"><span class="pill denied">Denied</span></div></li>
+          </ol>
+        </article>
+      </div>
+    </div>
+  </div>
+  </div>
+  <figcaption class="cap" style="max-width:920px"><span class="led"><span class="g">8</span><span class="n">13</span></span><h3>Token board and summary sheet</h3><p>Board: waiting time, age band and sex chips, a blue "Returning" dot, red-flag badge in place (token 3 stays third). Sheet: "Patient asked" at the top, a Gaps strip whose links jump to the rows, no "said" label (a plain answer means said), a "Denied" chip, the cleaned answer large over a smaller exact quote, a labelled AI-suggested row, and a Needs check row.</p><p class="plan">Plan C13, C14, C15, C17</p></figcaption>
+</section>
+
+<!-- ============================================================ NURSE -->
+<section class="section" id="nurse">
+  <div class="sec-head">
+    <span class="led"><span class="g">8</span><span class="n">3</span></span>
+    <h2>Nurse: what matched, and what to do</h2>
+    <p>Desktop at 1280 px. Each alert says which red-flag phrases matched. Unsure-only matches still alert, tagged grey. The nurse decides; the doctor's queue order never changes.</p>
+  </div>
+  <div class="rules"><span>If unsure, flag</span><span>The nurse decides</span><span>Every action logged with a time</span></div>
+
+  <div class="desk-wrap" data-fit>
+  <div class="browser">
+    <div class="chrome"><i></i><i></i><i></i><span class="url">localhost:3000/#doctor:nurse</span></div>
+    <div class="topbar">
+      <span class="mark"><svg viewBox="0 0 48 24"><use href="#i-pulse"/></svg>Nabz</span>
+      <nav class="nav"><span class="role">Doctor</span><a>Queue</a><a>Questions</a><a>Prescription</a><a>Red flags</a><span class="sep"></span><a class="on">Nurse <span class="count">2</span></a></nav>
+      <div class="utils"><span>Demo</span><span>Settings</span><span>Patient link</span></div>
+    </div>
+    <div class="npage">
+      <div>
+        <h2>Nurse alerts</h2>
+        <article class="alert">
+          <div class="ahead"><span class="led"><span class="g">8</span><span class="n">3</span></span><h3>Token 3</h3><span class="badge flag">Red flag</span>
+            <span class="meta" style="margin:0"><span>60+</span><span>Male</span><span>Told by family</span></span>
+            <span class="wait"><svg><use href="#i-clock"/></svg>waiting 6 min</span></div>
+          <div class="matched"><b>Matched:</b><span class="term">chest pain</span>+<span class="term">breathlessness</span></div>
+          <div class="aq"><small>Family member said</small><span class="voice">“Mere papa ko <mark>seene mein dard</mark> hai, aur <mark>saans phool rahi</mark> hai.”</span></div>
+          <p class="ameta">Mentioned once. Later answer: “Haan, bahut” to “Kya pasina aa raha hai?”</p>
+          <div class="acts" data-act="3">
+            <button class="act"><b>See earlier</b><small>Call this patient before their turn</small></button>
+            <button class="act"><b>Keep in queue</b><small>Checked, safe to wait</small></button>
+            <button class="act er"><b>Send to emergency</b><small>Take them to emergency now</small></button>
+          </div>
+        </article>
+        <article class="alert uns">
+          <div class="ahead"><span class="led"><span class="g">8</span><span class="n">4</span></span><h3>Token 4</h3><span class="badge flag">Red flag</span><span class="utag">Unsure</span>
+            <span class="meta" style="margin:0"><span>41–60</span><span>Female</span><span>Told by the patient</span></span>
+            <span class="wait"><svg><use href="#i-clock"/></svg>waiting 2 min</span></div>
+          <div class="matched"><b>Matched:</b><span class="term u">fainting</span><span style="color:var(--muted);font-size:.875rem">said with “shayad” and “pata nahi”</span></div>
+          <div class="aq"><small>Patient said</small><span class="voice">“Kal shayad <mark class="u">behoshi</mark> aa gayi thi, pata nahi.”</span></div>
+          <div class="acts" data-act="4">
+            <button class="act"><b>See earlier</b><small>Call this patient before their turn</small></button>
+            <button class="act"><b>Keep in queue</b><small>Checked, safe to wait</small></button>
+            <button class="act er"><b>Send to emergency</b><small>Take them to emergency now</small></button>
+          </div>
+        </article>
+      </div>
+      <aside class="side">
+        <div class="card"><h3>Log</h3>
+          <ol class="log" data-log>
+            <li><time>10:52</time><span>Alert raised for token 4<small>Matched fainting, unsure</small></span></li>
+            <li><time>10:48</time><span>Alert raised for token 3<small>Matched chest pain + breathlessness</small></span></li>
+            <li><time>10:31</time><span>Token 1 marked seen<small>by the doctor</small></span></li>
+          </ol></div>
+        <div class="card"><h3>Missed red flag</h3><div class="in">Words the patient said that should have flagged</div><button class="sbtn">Propose phrase</button></div>
+      </aside>
+    </div>
+  </div>
+  </div>
+  <figcaption class="cap" style="max-width:920px"><span class="led"><span class="g">8</span><span class="n">14</span></span><h3>Nurse alert cards and log</h3><p>Matched phrases are named and highlighted in the quote. Age band, sex and waiting time on the card. Token 4 shows the grey "Unsure" tag. The three actions keep the spec's names with one-line explanations; clicking one adds a timed log entry.</p><p class="plan">Plan C14, C15, C16</p></figcaption>
+</section>
+
+<script>
+// show one section at a time with ?section=patient|doctor|nurse (used for screenshots); anchors also work
+(function(){
+  const q=new URLSearchParams(location.search).get('section');
+  const nav=document.querySelectorAll('.mast-nav a');
+  function show(id){
+    if(!id) return;
+    document.body.classList.add('solo');
+    document.querySelectorAll('.section').forEach(s=>s.classList.toggle('show',s.id===id));
+    nav.forEach(a=>a.classList.toggle('on',a.dataset.s===id));
+    fit();
+  }
+  nav.forEach(a=>a.addEventListener('click',e=>{e.preventDefault();history.replaceState(null,'','?section='+a.dataset.s);show(a.dataset.s);window.scrollTo(0,0)}));
+  // scale 1280px desktop frames to fit
+  function fit(){
+    document.querySelectorAll('[data-fit]').forEach(w=>{
+      const b=w.firstElementChild; b.style.transform=''; w.style.height='';
+      const s=Math.min(1,w.clientWidth/1280);
+      b.style.transform='scale('+s+')'; w.style.height=(b.offsetHeight*s)+'px';
+    });
+  }
+  window.addEventListener('resize',fit);
+  show(q||(location.hash||'').slice(1)||null);
+  if(!document.body.classList.contains('solo')) nav[0].classList.add('on');
+  fit();
+
+  // generic single-choice groups
+  document.querySelectorAll('[data-pick]').forEach(g=>g.addEventListener('click',e=>{
+    const b=e.target.closest('button'); if(!b||!g.contains(b)) return;
+    g.querySelectorAll('button').forEach(x=>x.classList.remove('picked','on'));
+    b.classList.add(b.classList.contains('chip')?'on':'picked');
+  }));
+  // language tiles speak their name
+  document.querySelectorAll('[data-speak]').forEach(g=>g.addEventListener('click',e=>{
+    const b=e.target.closest('.tile'); if(!b) return;
+    g.querySelectorAll('.tile').forEach(x=>x.classList.remove('speaking')); b.classList.add('speaking');
+  }));
+  // Chup karaiye switches the turn
+  document.querySelectorAll('[data-chup]').forEach(btn=>btn.addEventListener('click',()=>{
+    const t=btn.parentElement.querySelector('[data-chup-state]');
+    t.className='turn listen'; t.style.marginTop='auto';
+    t.innerHTML='<span class="ic"><svg><use href="#i-mic"/></svg></span><span><b lang="hi">अब बोलिए</b><small>Ab boliye. Nabz sun raha hai.</small></span>';
+    btn.style.visibility='hidden';
+  }));
+  // Badlo: tap a row
+  document.querySelectorAll('[data-rows]').forEach(g=>g.addEventListener('click',e=>{
+    const r=e.target.closest('.rb'); if(!r) return;
+    g.querySelectorAll('.rb').forEach(x=>x.classList.remove('sel')); r.classList.add('sel');
+    g.parentElement.querySelector('[data-reask]').textContent='Nabz sirf "'+r.querySelector('dt').textContent+'" wala sawaal phir se poochhega.';
+  }));
+  // board selection
+  document.querySelectorAll('[data-toks]').forEach(g=>g.addEventListener('click',e=>{
+    const t=e.target.closest('.tok'); if(!t) return; g.querySelectorAll('.tok').forEach(x=>x.classList.remove('sel')); t.classList.add('sel');
+  }));
+  // gaps jump
+  document.querySelectorAll('[data-jump]').forEach(a=>a.addEventListener('click',e=>{
+    e.preventDefault(); const r=document.querySelector(a.getAttribute('href'));
+    r.scrollIntoView({behavior:'smooth',block:'center'}); r.classList.remove('flash'); void r.offsetWidth; r.classList.add('flash');
+  }));
+  // nurse actions log with time
+  document.querySelectorAll('[data-act]').forEach(g=>g.addEventListener('click',e=>{
+    const b=e.target.closest('.act'); if(!b) return;
+    const d=new Date(), t=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+    const li=document.createElement('li');
+    li.innerHTML='<time>'+t+'</time><span>'+b.querySelector('b').textContent+': token '+g.dataset.act+'<small>by nurse</small></span>';
+    document.querySelector('[data-log]').prepend(li);
+    g.querySelectorAll('.act').forEach(x=>x.style.opacity=x===b?1:.45);
+  }));
+})();
+</script>
+</body>
+</html>
