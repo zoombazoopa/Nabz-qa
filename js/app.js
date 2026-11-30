@@ -248,6 +248,48 @@ function brand(href) {
   return h(href ? 'a' : 'span', { class: 'brand', href: href || false }, svg, h('span', { class: 'wordmark' }, 'Nabz'));
 }
 
+// Small SVG icons drawn as strokes (no emoji). Purely visual.
+function icon(cls, vb, paths) {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', vb); svg.setAttribute('class', 'ico ' + cls); svg.setAttribute('aria-hidden', 'true');
+  paths.forEach(([tag, a]) => { const e = document.createElementNS(NS, tag); Object.entries(a).forEach(([k, v]) => e.setAttribute(k, v)); svg.append(e); });
+  return svg;
+}
+const GLYPHS = { // B6: one weight for every answer glyph
+  yes: [['path', { d: 'M6 18l7.5 7.5L28 9' }]],
+  no: [['path', { d: 'M8 8l18 18M26 8L8 26' }]],
+  dont_know: [['path', { d: 'M11 11.5a6 6 0 1 1 8.6 5.4c-1.6.8-2.6 2-2.6 3.8V22' }], ['circle', { cx: '17', cy: '28', r: '1.3', class: 'fill' }]],
+};
+const glyph = id => GLYPHS[id] ? icon('glyph', '0 0 34 34', GLYPHS[id]) : null;
+const micIcon = () => icon('mic', '0 0 22 30', [['rect', { x: '6', y: '1.5', width: '10', height: '17', rx: '5', class: 'fill' }], ['path', { d: 'M2 14a9 9 0 0 0 18 0M11 23v5M6 28.5h10' }]]);
+const speakerIcon = () => icon('spk', '0 0 28 28', [['path', { d: 'M3 10h5l7-6v20l-7-6H3z', class: 'fill' }], ['path', { d: 'M19 9.5a6 6 0 0 1 0 9M22.5 6a11 11 0 0 1 0 16' }]]);
+const replayIcon = () => icon('rep', '0 0 20 20', [['path', { d: 'M4.5 7.5A6.5 6.5 0 1 1 3.6 12' }], ['path', { d: 'M4.3 3.2v4.6h4.6' }]]);
+// Words painted on the patient housing, per language. Labels only.
+const UI = {
+  replay: { hi: 'phir se suniye', mr: 'पुन्हा ऐका', te: 'మళ్ళీ వినండి', bn: 'আবার শুনুন', en: 'play again' },
+  answer: { hi: 'jawab', mr: 'उत्तर', te: 'జవాబు', bn: 'উত্তর', en: 'answer' },
+  question: { hi: 'sawaal', mr: 'प्रश्न', te: 'ప్రశ్న', bn: 'প্রশ্ন', en: 'question' },
+  hush: { hi: 'chup karaiye', mr: 'थांबवा', te: 'ఆపండి', bn: 'থামান', en: 'stop' },
+  heard: { hi: 'sun rahe hain', mr: 'ऐकत आहोत', te: 'వింటున్నాం', bn: 'শুনছি', en: 'listening' },
+};
+const ui = (k, l) => UI[k][l] || UI[k].en;
+// B7: Hindi lines in Devanagari (large) with the Roman line small beneath. Other languages are shown as written.
+const DEVA = /[ऀ-ॿ]/;
+function bi(text, lang) {
+  const t = String(text == null ? '' : text);
+  if (lang === 'hi' && /[A-Za-z]/.test(t)) { const d = spokenText(t, 'hi'); if (d !== t && DEVA.test(d)) return [h('span', { class: 'tx', lang: 'hi' }, d), h('span', { class: 'ro', lang: 'hi-Latn' }, t)]; }
+  return [h('span', { class: 'tx' }, t)];
+}
+// B4: while Nabz speaks, the talk key reads "chup karaiye / bolna hai" (stop Nabz, then speak).
+function speakLabel(text, lang, hush) {
+  const b = bi(text, lang); if (!hush) return b;
+  if (b[1]) { b[1].textContent = ui('hush', lang) + ' / ' + b[1].textContent; return b; }
+  return [b[0], h('span', { class: 'ro' }, ui('hush', lang))];
+}
+// B12: quotes in a non-Latin script are never set in italics.
+const NON_LATIN = /[ऀ-෿]/;
+const quoteCls = t => 'voice' + (NON_LATIN.test(String(t || '')) ? ' nonlatin' : '');
+
 // ------------------------------------------------------------------ routing
 const patientOnly = location.hash === '#patient'; // the QR link shows ONLY the patient view
 const route = () => patientOnly ? 'patient' : (location.hash || '#doctor').slice(1);
@@ -263,7 +305,7 @@ function start() {
 const TEXTBOX_STEPS = ['complaint', 'questions', 'readback', 'pickrow', 'reask', 'submit', 'confirm_delete']; // never on the language/who/age/sex tiles
 function patientView() {
   let st = initPatientState({ id: 'P-' + Math.random().toString(36).slice(2, 8) });
-  let lastSay = '', rbRows = null, rbAsk = '', noVoiceLang = null, status = '', pendingEv = 0, chain = Promise.resolve(), listenSeq = 0, skipSpeech = false, rxShown = false;
+  let lastSay = '', lastSpoken = '', replaySeq = 0, rbRows = null, rbAsk = '', noVoiceLang = null, status = '', pendingEv = 0, chain = Promise.resolve(), listenSeq = 0, skipSpeech = false, rxShown = false;
   const L = () => st.lang || 'hi';
   const ctx = () => ({ bank: db.bank, phrases: db.phrases, allocToken: nextToken });
   const el = { live: h('div', { class: 'live' }), status: h('div', { class: 'status' }), pulse: pulseLine() };
@@ -275,57 +317,85 @@ function patientView() {
     : st.step === 'reask' && st.reaskKey !== 'complaint' ? (st.plan.find(p => p.id === st.reaskKey) || db.bank.find(q => q.id === st.reaskKey)) : null;
 
   function render() {
-    const T = STR[L()], step = st.step, body = [], typing = sttEngine() === 'typing', y = YNK[L()];
-    if (step === 'language') body.push(h('div', { class: 'tiles' }, LANGS.map(l => h('button', { class: 'tile', lang: l.speech, onclick: () => { push({ type: 'LANG_CHOSEN', lang: l.code }); } }, h('span', { class: 'nat' }, l.native), l.code === 'en' ? null : h('span', { class: 'eng' }, l.name)))));
-    if (step === 'who') body.push(h('div', { class: 'choices' }, h('button', { class: 'big', onclick: () => push({ type: 'WHO_CHOSEN', who: 'self' }) }, T.whoSelf), h('button', { class: 'big', onclick: () => push({ type: 'WHO_CHOSEN', who: 'family' }) }, T.whoFamily)));
-    if (step === 'age') body.push(h('div', { class: 'age-step age-band' }, h('div', { class: 'choices' }, AGE_BANDS.map(b => h('button', { class: 'big', 'data-band': b.id, onclick: () => push({ type: 'AGE_CHOSEN', band: b.id }) }, b.label))),
-      h('button', { class: 'skip', onclick: () => push({ type: 'AGE_CHOSEN', band: null }) }, T.skip)));
-    if (step === 'sex') body.push(h('div', { class: 'age-step sex' }, h('div', { class: 'choices' }, SEX_OPTIONS.map(o => h('button', { class: 'big', 'data-sex': o.id, onclick: () => push({ type: 'SEX_CHOSEN', sex: o.id }) }, o.label[L()] || o.label.en))),
-      h('button', { class: 'skip', onclick: () => push({ type: 'SEX_CHOSEN', sex: null }) }, T.skip)));
+    const T = STR[L()], step = st.step, typing = sttEngine() === 'typing', y = YNK[L()], lang = L();
+    const screen = [], keys = []; // screen: inside the readout window (everything Nabz says or hears). keys: the tray below it.
+    document.documentElement.lang = langCode(lang);
+    if (step === 'language') keys.push(h('div', { class: 'tiles' }, LANGS.map(l => h('button', { class: 'tile key', lang: l.speech, onclick: () => { push({ type: 'LANG_CHOSEN', lang: l.code }); } }, h('span', { class: 'nat' }, l.native), l.code === 'en' ? null : h('span', { class: 'eng' }, l.name)))));
+    if (step === 'who') keys.push(h('div', { class: 'choices two' }, h('button', { class: 'big key', onclick: () => push({ type: 'WHO_CHOSEN', who: 'self' }) }, bi(T.whoSelf, lang)), h('button', { class: 'big key', onclick: () => push({ type: 'WHO_CHOSEN', who: 'family' }) }, bi(T.whoFamily, lang))));
+    if (step === 'age') keys.push(h('div', { class: 'age-step age-band' }, h('div', { class: 'choices' }, AGE_BANDS.map(b => h('button', { class: 'big key', 'data-band': b.id, onclick: () => push({ type: 'AGE_CHOSEN', band: b.id }) }, h('span', { class: 'tx num' }, b.label)))),
+      h('button', { class: 'skip key', onclick: () => push({ type: 'AGE_CHOSEN', band: null }) }, bi(T.skip, lang))));
+    if (step === 'sex') keys.push(h('div', { class: 'age-step sex' }, h('div', { class: 'choices' }, SEX_OPTIONS.map(o => h('button', { class: 'big key', 'data-sex': o.id, onclick: () => push({ type: 'SEX_CHOSEN', sex: o.id }) }, bi(o.label[lang] || o.label.en, lang)))),
+      h('button', { class: 'skip key', onclick: () => push({ type: 'SEX_CHOSEN', sex: null }) }, bi(T.skip, lang))));
+    let progress = null;
     if (step === 'questions' && st.plan.length) {
       const pr = progressOf(st);
-      body.push(h('div', { class: 'progress', role: 'img', 'aria-label': pr.current + ' / ' + pr.total },
-        st.plan.map((_, i) => h('span', { class: 'dot' + (i < pr.current - 1 ? ' done' : i === pr.current - 1 ? ' now' : ''), 'aria-hidden': 'true' })), h('span', { class: 'progress-text' }, pr.current + ' / ' + pr.total)));
+      progress = h('div', { class: 'progress', role: 'img', 'aria-label': pr.current + ' / ' + pr.total },
+        h('span', { class: 'leds' }, st.plan.map((_, i) => h('span', { class: 'dot' + (i < pr.current - 1 ? ' done' : i === pr.current - 1 ? ' now' : ''), 'aria-hidden': 'true' }))),
+        h('span', { class: 'progress-text eng' }, ui('question', lang) + ' ', h('span', { class: 'num' }, pr.current), ' / ' + pr.total));
     }
-    if (step === 'readback' && rbRows) body.push(h('div', { class: 'readback', lang: langCode(L()) }, h('dl', {}, rbRows.map(r => h('div', { class: 'rb-row' + (r.skipped ? ' skipped' : '') }, h('dt', {}, r.label), h('dd', {}, r.skipped ? '—' : r.line)))), h('p', { class: 'rb-ask' }, rbAsk)));
-    if (step === 'pickrow' && rbRows) body.push(h('div', { class: 'readback pickrow', lang: langCode(L()) }, h('p', { class: 'pick-hint' }, T.pickRow),
-      h('ul', { class: 'rb-pick-list' }, rbRows.map(r => h('li', {}, h('button', { class: 'rb-row pickable' + (r.skipped ? ' skipped' : ''), 'data-key': r.key, onclick: () => push({ type: 'ROW_PICKED', key: r.key }) },
-        h('span', { class: 'rb-label' }, r.label), h('span', { class: 'rb-line' }, r.skipped ? '—' : r.line)))))));
+    if (step === 'readback' && rbRows) screen.push(h('div', { class: 'readback', lang: langCode(lang) }, h('dl', {}, rbRows.map(r => h('div', { class: 'rb-row' + (r.skipped ? ' skipped' : '') }, h('dt', {}, r.label), h('dd', {}, r.skipped ? '—' : r.line)))), h('p', { class: 'rb-ask' }, bi(rbAsk, lang))));
+    if (step === 'pickrow' && rbRows) {
+      screen.push(h('p', { class: 'pick-hint' + (lastSay === T.pickRow ? ' dup' : ''), lang: langCode(lang) }, bi(T.pickRow, lang))); // dup: the readout already shows it
+      keys.push(h('div', { class: 'readback pickrow', lang: langCode(lang) },
+        h('ul', { class: 'rb-pick-list' }, rbRows.map(r => h('li', {}, h('button', { class: 'rb-row pickable key' + (r.skipped ? ' skipped' : ''), 'data-key': r.key, onclick: () => push({ type: 'ROW_PICKED', key: r.key }) },
+          h('span', { class: 'rb-label' }, r.label), h('span', { class: 'rb-line' }, r.skipped ? '—' : r.line)))))));
+    }
     const q = curQuestion();
-    if (q) { const opts = answerOptions(q, L()); if (opts.length) body.push(h('div', { class: 'row answers kind-' + (q.kind || 'yesno') }, opts.map(o => h('button', { class: 'big answer', 'data-answer': o.id, onclick: () => push({ type: 'TEXT_ENTERED', text: o.text }) }, o.label)))); }
-    if (step === 'readback' || step === 'pickrow') body.push(h('div', { class: 'row rb-actions' },
-      h('button', { class: 'big primary', onclick: () => push({ type: 'READBACK_CONFIRM' }) }, readbackOptions(L())[0].label),
-      step === 'readback' ? h('button', { class: 'big', onclick: () => push({ type: 'READBACK_CHANGE' }) }, readbackOptions(L())[1].label) : null));
-    if (step === 'submit') body.push(h('div', { class: 'choices' }, h('button', { class: 'big primary', onclick: () => push({ type: 'SUBMIT' }) }, T.submit), h('button', { class: 'big', onclick: () => push({ type: 'DISCARD' }) }, T.dontSubmit)));
-    if (step === 'confirm_delete') body.push(h('div', { class: 'confirm-delete', role: 'alertdialog', 'aria-label': T.eraseConfirm }, h('p', { class: 'confirm-q' }, T.eraseConfirm),
-      h('div', { class: 'choices' }, h('button', { class: 'big', onclick: () => push({ type: 'ERASE_CONFIRMED' }) }, y[0]), h('button', { class: 'big', onclick: () => push({ type: 'ERASE_CANCELLED' }) }, y[1]))));
-    if (step === 'discarded') body.push(h('div', { class: 'restart' }, h('button', { class: 'big primary', onclick: () => push({ type: 'RESTART' }) }, T.restart)));
+    let trayLabel = null;
+    if (q) { const opts = answerOptions(q, lang); if (opts.length) { trayLabel = ui('answer', lang); keys.push(h('div', { class: 'row answers kind-' + (q.kind || 'yesno') + (opts.length > 3 ? ' many' : '') }, opts.map(o => h('button', { class: 'big answer key', 'data-answer': o.id, onclick: () => push({ type: 'TEXT_ENTERED', text: o.text }) }, glyph(o.id), bi(o.label, lang))))); } }
+    if (step === 'readback' || step === 'pickrow') keys.push(h('div', { class: 'row rb-actions' },
+      h('button', { class: 'big primary key', onclick: () => push({ type: 'READBACK_CONFIRM' }) }, bi(readbackOptions(lang)[0].label, lang)),
+      step === 'readback' ? h('button', { class: 'big key', onclick: () => push({ type: 'READBACK_CHANGE' }) }, bi(readbackOptions(lang)[1].label, lang)) : null));
+    if (step === 'submit') keys.push(h('div', { class: 'choices two' }, h('button', { class: 'big primary key', onclick: () => push({ type: 'SUBMIT' }) }, bi(T.submit, lang)), h('button', { class: 'big key', onclick: () => push({ type: 'DISCARD' }) }, bi(T.dontSubmit, lang))));
+    if (step === 'confirm_delete') keys.push(h('div', { class: 'confirm-delete', role: 'alertdialog', 'aria-label': T.eraseConfirm }, h('p', { class: 'confirm-q' }, T.eraseConfirm),
+      h('div', { class: 'choices two' }, h('button', { class: 'big key', onclick: () => push({ type: 'ERASE_CONFIRMED' }) }, glyph('yes'), bi(y[0], lang)), h('button', { class: 'big key', onclick: () => push({ type: 'ERASE_CANCELLED' }) }, glyph('no'), bi(y[1], lang)))));
+    if (step === 'discarded') keys.push(h('div', { class: 'restart' }, h('button', { class: 'big primary key', onclick: () => push({ type: 'RESTART' }) }, bi(T.restart, lang))));
     if (TEXTBOX_STEPS.indexOf(step) >= 0 && (st.textbox || typing)) {
       const inp = h('input', { placeholder: T.typeHere, class: 'typebox', 'aria-label': T.typeHere });
       const go = () => { const v = inp.value.trim(); if (v) { inp.value = ''; push({ type: 'TEXT_ENTERED', text: v }); } };
       inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
-      body.push(h('div', { class: 'row typerow' }, inp, h('button', { class: 'primary', onclick: go }, T.send)));
+      keys.push(h('div', { class: 'row typerow' }, inp, h('button', { class: 'primary key', onclick: go }, T.send)));
     }
-    if (stepListens(st) && !typing) body.push(h('button', { class: 'big primary speak-btn' + (st.phase === 'speaking' ? ' pulse' : ''), onclick: () => { skipSpeech = true; stopSpeech(); push({ type: 'BARGE_IN' }); } }, T.speak));
+    if (stepListens(st) && !typing) keys.push(h('button', { class: 'big primary speak-btn key' + (st.phase === 'speaking' ? ' pulse' : ''), onclick: () => { skipSpeech = true; stopSpeech(); push({ type: 'BARGE_IN' }); } },
+      micIcon(), speakLabel(T.speak, lang, st.phase === 'speaking')));
     const done = step === 'done', rx = done ? releasedPrescription(db.rx, st.token) : null, post = rx ? postVisit(rx) : null;
     rxShown = !!rx;
     const tokenBoard = done && st.token ? h('div', { class: 'token-board' }, led(st.token, 'xl')) : null;
     const phaseText = st.phase === 'speaking' ? T.nabzSpeaking : st.phase === 'listening' ? T.nowSpeak : '';
-    mount(h('div', { class: 'patient step-' + step }, h('header', { class: 'phead' }, brand(), st.token && !done ? led(st.token, 'md') : null),
-      h('main', { class: 'pbody' }, h('div', { class: 'nabz-say', lang: langCode(L()), 'aria-live': 'polite' }, lastSay || '...'), h('div', { class: 'listen-state', 'data-phase': st.phase }, phaseText), el.pulse, el.status, el.live,
-        noVoiceLang ? h('div', { class: 'muted novoice' }, STR.en.noVoice, noVoiceLang === 'en' ? null : [h('br'), h('span', { lang: langCode(L()) }, T.noVoice)]) : null,
-        done ? h('p', { class: 'done-note', lang: langCode(L()) }, T.doneNote) : null,
-        tokenBoard, ...body, post)));
+    if (post) keys.push(post.keys);
+    const readout = h('div', { class: 'lcd readout', lang: langCode(lang), 'aria-live': 'polite' },
+      h('div', { class: 'nabz-say' }, bi(lastSay || '...', lang)),
+      ...screen,
+      done ? h('p', { class: 'done-note', lang: langCode(lang) }, bi(T.doneNote, lang)) : null,
+      tokenBoard, post ? post.out : null,
+      noVoiceLang ? h('div', { class: 'novoice' }, STR.en.noVoice, noVoiceLang === 'en' ? null : [h('br'), h('span', { lang: langCode(lang) }, T.noVoice)]) : null,
+      el.status, h('div', { class: 'heard', 'aria-live': 'off' }, h('span', { class: 'lbl' }, ui('heard', lang)), el.live),
+      h('div', { class: 'listen-state', 'data-phase': st.phase }, phaseText ? [st.phase === 'listening' ? micIcon() : speakerIcon(), bi(phaseText, lang), st.phase === 'listening' ? h('span', { class: 'lvl', 'aria-hidden': 'true' }, [8, 17, 24, 12, 20, 6].map(n => h('i', { style: '--h:' + n + 'px' }))) : null] : null));
+    mount(h('div', { class: 'patient step-' + step, 'data-phase': st.phase },
+      h('header', { class: 'phead' }, h('div', { class: 'ph-id' }, brand(), h('span', { class: 'grill', 'aria-hidden': 'true' }, Array.from({ length: 14 }, () => h('i')))), st.token && !done ? led(st.token, 'md') : null,
+        lastSpoken ? h('div', { class: 'replay' }, h('button', { class: 'rkey key', 'aria-label': ui('replay', lang), onclick: replay }, replayIcon()), h('span', { class: 'eng', 'aria-hidden': 'true' }, ui('replay', lang))) : null),
+      h('main', { class: 'pbody' }, progress, h('div', { class: 'bezel' }, readout),
+        keys.length ? h('div', { class: 'tray' + (trayLabel ? ' labelled' : '') }, trayLabel ? h('span', { class: 'eng tray-label' }, trayLabel) : null, ...keys) : null)));
     el.status.textContent = status; syncPulse();
   }
   function setStatus(s) { status = s; el.status.textContent = s; syncPulse(); }
+  // B8: re-speak the current line. Stops listening first; listening resumes afterwards exactly as after any spoken line.
+  async function replay() {
+    if (!lastSpoken || pendingEv) return;
+    listenSeq++; stopListening();
+    const my = ++replaySeq; phase('SPEECH_STARTED'); render();
+    await speak(lastSpoken, L());
+    if (my !== replaySeq) return;
+    phase('SPEECH_ENDED'); render();
+    if (!pendingEv) autoListen();
+  }
 
   // Suniye / Poochiye exist only once the doctor has released a prescription for THIS patient's own token.
   function postVisit(rec) {
     const T = STR[L()], out = h('div', { class: 'nabz-say small' }), box = h('div', { class: 'ask-box' });
-    return h('div', { class: 'card postvisit' }, h('div', { class: 'row yn' },
-      h('button', { class: 'big primary', onclick: () => suniye(rec, out) }, T.listen),
-      h('button', { class: 'big', onclick: () => poochiye(rec, out, box) }, T.ask)), box, out);
+    return { out, keys: h('div', { class: 'card postvisit' }, h('div', { class: 'row yn' },
+      h('button', { class: 'big primary key', onclick: () => suniye(rec, out) }, speakerIcon(), bi(T.listen, L())),
+      h('button', { class: 'big key', onclick: () => poochiye(rec, out, box) }, micIcon(), bi(T.ask, L()))), box) };
   }
   async function suniye(r, out) {
     let spokenText = r.text, code = 'en-IN', note = '';
@@ -362,7 +432,7 @@ function patientView() {
     if (!!releasedPrescription(db.rx, st.token) !== rxShown) render();
   }, 2000);
 
-  function push(ev) { stopListening(); listenSeq++; pendingEv++; chain = chain.then(() => handle(ev)).catch(console.error).then(() => { pendingEv--; if (!pendingEv) autoListen(); }); }
+  function push(ev) { replaySeq++; stopListening(); listenSeq++; pendingEv++; chain = chain.then(() => handle(ev)).catch(console.error).then(() => { pendingEv--; if (!pendingEv) autoListen(); }); }
   async function handle(ev) {
     const r = patientReduce(st, ev, ctx()); st = r.state;
     if (ev.type === 'LANG_CHOSEN') noVoiceLang = null;
@@ -370,7 +440,7 @@ function patientView() {
     for (const f of r.effects) {
       if (f.type === 'speak') {
         if (f.kind === 'readback' || f.kind === 'pickrow') { if (f.rows) rbRows = f.rows; if (f.kind === 'readback') rbAsk = f.ask; }
-        lastSay = f.kind === 'readback' ? f.header : f.text; render();
+        lastSay = f.kind === 'readback' ? f.header : f.text; lastSpoken = f.text; render();
         if (!skipSpeech) { phase('SPEECH_STARTED'); render(); await speak(f.text, L()); phase('SPEECH_ENDED'); render(); }
       }
       else if (f.type === 'stop_speaking') { stopSpeech(); }
@@ -381,7 +451,7 @@ function patientView() {
         let raw = null;
         try { raw = await callLlm(f.request.system, f.request.user); } catch (e) { raw = null; }
         const r2 = patientReduce(st, raw ? { type: 'LLM_RESULT', raw } : { type: 'LLM_FAILED' }, ctx()); st = r2.state;
-        for (const g of r2.effects) if (g.type === 'speak') { lastSay = g.text; render(); phase('SPEECH_STARTED'); render(); await speak(g.text, L()); phase('SPEECH_ENDED'); }
+        for (const g of r2.effects) if (g.type === 'speak') { lastSay = g.text; lastSpoken = g.text; render(); phase('SPEECH_STARTED'); render(); await speak(g.text, L()); phase('SPEECH_ENDED'); }
       }
       else if (f.type === 'save') { db.patients = db.patients.filter(p => p.id !== st.id).concat([clone(st)]); saveDb(); }
       else if (f.type === 'delete_all') { db.patients = db.patients.filter(p => p.id !== st.id); saveDb(); }
@@ -413,6 +483,7 @@ function shell(active, ...body) {
     h('div', { class: 'plink-pop' }, h('strong', {}, 'Patient link (QR target): '), h('a', { href: link, target: '_blank' }, link), ' ',
       h('button', { class: 'text-btn', onclick: () => navigator.clipboard && navigator.clipboard.writeText(link) }, 'Copy'),
       h('p', { class: 'muted' }, 'Anyone opening this link sees only the patient screen. Data stays in this browser.')));
+  document.documentElement.lang = 'en';
   return h('div', { class: 'app' },
     h('header', { class: 'topbar' }, brand('#doctor:queue'),
       h('nav', { class: 'nav', 'aria-label': 'Main' },
@@ -450,20 +521,21 @@ function summaryCard(p, rerender) {
   const s = buildSummary(p, db.bank), flagged = !!(p.flags && p.flags.length), g = s.gaps;
   const art = h('article', { class: 'parcha' });
   const goto = k => { const r = art.querySelector('[data-row="' + k + '"]'); if (r) { r.scrollIntoView({ block: 'center' }); r.classList.add('hl'); setTimeout(() => r.classList.remove('hl'), 1500); } };
-  const gap = (keys, n, cls) => keys.length ? h('span', { class: 'gap ' + cls }, h('button', { class: 'text-btn gap-link', onclick: () => goto(keys[0]) }, keys.length + ' ' + n)) : null;
+  const gap = (keys, n, cls) => keys.length ? h('span', { class: 'gap ' + cls }, h('button', { class: 'gap-link', 'aria-label': keys.length + ' ' + n, onclick: () => goto(keys[0]) }, h('span', { class: 'win num', 'aria-hidden': 'true' }, keys.length), h('span', { class: 'gap-n', 'aria-hidden': 'true' }, n))) : null;
   const gapParts = [gap(g.notAsked, 'not asked', 'not-asked'), gap(g.dontKnow, "don't know", 'dont-know'), gap(g.needsCheck, 'needs check', 'needs-check')].filter(Boolean);
   art.append(...[
     h('header', { class: 'sheet-head' }, led(s.token, 'lg'),
       h('div', { class: 'sheet-id' }, h('h2', { class: 'sheet-title' }, 'Token ' + s.token + ' summary'),
         h('p', { class: 'sheet-meta' }, s.ageSex ? h('span', { class: 'sheet-agesex' }, s.ageSex) : null, h('span', {}, LANG_NAME(p.lang)), h('span', {}, p.who === 'family' ? 'Told by a family member' : 'Told by the patient'), flagged ? h('span', { class: 'badge flag' }, 'Red flag') : null))),
-    s.asked.length ? h('section', { class: 'asked' }, h('h3', {}, 'Patient asked the doctor'), h('ul', {}, s.asked.map(a => h('li', { class: 'voice' }, a)))) : null,
-    gapParts.length ? h('p', { class: 'gaps' }, h('span', { class: 'gaps-label' }, 'Gaps: '), gapParts.map((x, i) => [i ? ' \u00b7 ' : null, x])) : null,
+    s.asked.length ? h('section', { class: 'asked' }, h('h3', {}, 'Patient asked the doctor'), h('ul', {}, s.asked.map(a => h('li', { class: quoteCls(a) }, '\u201c' + a + '\u201d')))) : null,
+    gapParts.length ? h('div', { class: 'gaps', role: 'group', 'aria-label': 'Gaps' }, gapParts) : null,
     s.complaints.length ? h('section', { class: 'complaint' }, h('h3', {}, 'Complaints'), h('p', { class: 'complaint-text' }, s.complaints.join('; '))) : null,
-    h('ol', { class: 'lines' }, s.lines.map(l => h('li', { class: 'line ' + l.status + (l.badge ? ' needs' : '') + (l.incorrect ? ' incorrect' : ''), 'data-row': l.key },
-      h('div', { class: 'l-q' }, h('span', { class: 'qq' }, l.question), l.aiTag ? h('span', { class: 'badge ai' }, 'AI-suggested \u00b7 ' + l.aiTag) : null),
+    h('div', { class: 'lines-head', 'aria-hidden': 'true' }, h('span', {}), h('span', {}, 'your question'), h('span', {}, 'answer'), h('span', {}, 'exact words'), h('span', {}, 'status'), h('span', {})),
+    h('ol', { class: 'lines' }, s.lines.map(l => h('li', { class: 'line ' + l.status + (l.badge ? ' needs' : '') + (l.incorrect ? ' incorrect' : '') + (l.aiTag ? ' ai-row' : ''), 'data-row': l.key },
+      h('div', { class: 'l-q' }, h('span', { class: 'qq' }, l.question), l.aiTag ? h('span', { class: 'badge ai' }, h('strong', {}, 'AI-suggested, '), l.aiTag) : null),
       l.chip ? h('div', { class: 'st ' + l.status }, l.chip) : null,
       h('div', { class: 'l-a' }, l.cleaned ? h('p', { class: 'cleaned' }, l.cleaned) : null,
-        l.quote ? h('p', { class: 'quote' }, h('span', { class: 'quote-by' }, 'Patient said: '), h('span', { class: 'voice' }, '\u201c' + l.quote + '\u201d')) : null,
+        l.quote ? h('p', { class: 'quote' }, h('span', { class: 'quote-by' }, 'Patient said: '), h('span', { class: quoteCls(l.quote) }, '\u201c' + l.quote + '\u201d')) : null,
         l.badge || l.incorrect ? h('p', { class: 'l-flags' }, l.badge ? h('span', { class: 'badge check' }, l.badge) : null, l.incorrect ? h('span', { class: 'inc-note' }, '(marked incorrect)') : null) : null),
       h('button', { class: 'text-btn l-act', 'aria-label': (l.incorrect ? 'Undo incorrect: ' : 'Mark incorrect: ') + l.question, onclick: () => { const i = db.patients.findIndex(x => x.id === p.id); db.patients[i] = markLineIncorrect(db.patients[i], l.key); saveDb(); rerender(); } }, l.incorrect ? 'Undo' : 'Incorrect'))))].filter(Boolean));
   return art;
@@ -478,7 +550,7 @@ function tabBank(rerender) {
       : q.status === 'pending' ? h('span', { class: 'row' }, h('button', { class: 'small primary', onclick: () => { db.bank = confirmQuestion(db.bank, q.id); saveDb(); rerender(); } }, 'Confirm'), h('button', { class: 'small', onclick: () => { db.bank = rejectProposed(db.bank, q.id); saveDb(); rerender(); } }, 'Discard')) : null)); });
   const inp = h('input', { placeholder: 'Say or type: "Fever mein travel bhi poochho."', 'aria-label': 'Add a question' }), msg = h('p', { class: 'muted' });
   const add = text => { const p = parseDoctorQuestion(text); if (!p) { msg.textContent = 'Could not understand. Try: "Fever mein travel bhi poochho."'; return; } db.bank = addQuestionToBank(db.bank, p); saveDb(); rerender(); };
-  const mic = h('button', { onclick: async () => { if (!SR) { msg.textContent = 'Voice not supported here; type instead.'; return; } const r = new SR(); r.lang = 'hi-IN'; r.onresult = e => { inp.value = e.results[0][0].transcript; add(inp.value); }; r.onerror = () => { msg.textContent = 'Mic failed; type instead.'; }; r.start(); } }, '🎤 Speak');
+  const mic = h('button', { onclick: async () => { if (!SR) { msg.textContent = 'Voice not supported here; type instead.'; return; } const r = new SR(); r.lang = 'hi-IN'; r.onresult = e => { inp.value = e.results[0][0].transcript; add(inp.value); }; r.onerror = () => { msg.textContent = 'Mic failed; type instead.'; }; r.start(); } }, 'Speak');
   out.push(h('div', { class: 'card' }, h('h2', {}, 'Add a question'), h('div', { class: 'row addrow' }, inp, h('button', { class: 'primary', onclick: () => add(inp.value) }, 'Add'), mic), msg,
     h('p', { class: 'muted' }, 'It appears at the end of its topic with "Confirm"; it is only asked after you confirm.')));
   return out;
@@ -493,7 +565,7 @@ function tabRx(rerender) {
     const rq = (db.rx[sel.value] || {}).patientQuestions; if (rq && rq.length) info.textContent += ' Medicine questions for you: ' + rq.join(' | '); check(); };
   const check = () => { const n = medicineNeedsCheck(text.value); warn.textContent = n.length ? 'Needs check: ' + n.join(', ') : ''; warn.style.display = n.length ? '' : 'none'; };
   text.addEventListener('input', check); sel.addEventListener('change', load);
-  const rec = h('button', { onclick: () => { if (!SR) { alert('Voice not supported; type the explanation.'); return; } const r = new SR(); r.lang = 'hi-IN'; r.onresult = e => { expl.value = e.results[0][0].transcript; }; r.start(); } }, '🎤 Record explanation');
+  const rec = h('button', { onclick: () => { if (!SR) { alert('Voice not supported; type the explanation.'); return; } const r = new SR(); r.lang = 'hi-IN'; r.onresult = e => { expl.value = e.results[0][0].transcript; }; r.start(); } }, 'Record explanation');
   const status = h('p', {});
   const save = () => { if (!sel.value) return; const old = db.rx[sel.value] || {}; db.rx[sel.value] = { ...old, text: text.value, explanation: expl.value, doctorConsent: dc.checked, patientConsent: pc.checked }; saveDb();
     const c = canReleasePrescription(db.rx[sel.value]); status.textContent = c.ok ? 'Saved. Patient can use Suniye / Poochiye.' : 'Saved, but not released. Missing: ' + c.missing.join(', '); };
@@ -548,7 +620,7 @@ function nurseBody(rerender) {
   alerts.forEach(a => main.push(h('article', { class: 'alert' + (a.unsure ? ' unsure' : '') }, h('header', { class: 'alert-head' }, led(a.token, 'md'), h('h2', {}, 'Token ' + a.token), h('span', { class: 'badge flag' }, 'Red flag'),
       a.unsure ? h('span', { class: 'badge unsure' }, 'Unsure') : null, a.ageSex ? h('span', { class: 'alert-agesex' }, a.ageSex) : null, a.waitingMin != null ? h('span', { class: 'alert-wait' }, 'waiting ' + a.waitingMin + ' min') : null),
     h('p', { class: 'alert-matched' }, a.matchedText),
-    h('p', { class: 'alert-quote' }, h('span', { class: 'quote-by' }, 'Patient said: '), h('span', { class: 'voice' }, '\u201c' + a.quote + '\u201d')), h('p', { class: 'muted' }, a.consistencyNote),
+    h('p', { class: 'alert-quote' }, h('span', { class: 'quote-by' }, 'Patient said: '), h('span', { class: quoteCls(a.quote) }, '\u201c' + a.quote + '\u201d')), h('p', { class: 'muted' }, a.consistencyNote),
     h('div', { class: 'row actions' }, a.actionInfo.map(ac => h('div', { class: 'action' }, h('button', { class: ac.id === 'send_to_emergency' ? 'danger' : '', onclick: () => { db.nurseLog = recordNurseAction(db.nurseLog, { patientId: a.patientId, token: a.token, action: ac.id, at: Date.now() }); saveDb(); rerender(); } }, ac.label),
       h('span', { class: 'action-hint' }, ac.hint)))))));
   const words = h('input', { placeholder: 'Words the patient said that should have been flagged', 'aria-label': 'Words the patient said that should have been flagged' });
