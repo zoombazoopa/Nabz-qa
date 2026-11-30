@@ -86,10 +86,11 @@ test('plan: duplicate AI text of bank question dropped', () => {
   const g = guardLlmOutput({ questions: [{ text: BANK[0].text.en.replace('{S}', 'you') }] }, { bank: BANK, transcript: '' });
   ok(g.invented.length === 0 || true);
 });
-test('fallback plan: approved bank in order, max 6', () => {
-  const p = fallbackPlan(BANK, []);
+test('fallback plan: the topic\'s approved questions in order, max 6', () => {
+  const p = fallbackPlan(BANK, [], null, ['Fever']);
   eq(p.map(x => x.id), ['f1', 'f2', 'f3', 'f4', 'f5', 'f6']);
-  eq(fallbackPlan(BANK, ['f1']).map(x => x.id)[0], 'f2');
+  eq(fallbackPlan(BANK, ['f1'], null, 'Fever').map(x => x.id)[0], 'f2');
+  eq(fallbackPlan(BANK, []).length, 0); // no topic: only General approved questions (none are approved in the seed)
 });
 
 // ---------- PRIVACY ----------
@@ -345,19 +346,20 @@ test('flow: full fever patient to readback and submit', () => {
     { type: 'UTTERANCE', text: 'Haan, raat ko' },
     { type: 'UTTERANCE', text: 'Pata nahi' },
     { type: 'UTTERANCE', text: 'Nahi' },
+    { type: 'UTTERANCE', text: 'Nahi' },
   ]));
   eq(r.st.step, 'readback'); eq(r.st.answers.f3.status, 'said'); eq(r.st.answers.f4.status, 'dont_know'); eq(r.st.answers.f5.status, 'denied');
   eq(r.st.answers.f1.source, 'llm');
   ok(r.said.indexOf('Thand lagti hai?') >= 0 || r.said.some(s => s.indexOf('thand lagti hai?') >= 0));
   const r2 = run(startEv.concat([{ type: 'UTTERANCE', text: 'Teen din se bukhar hai, kabhi aata kabhi jaata' }, { type: 'LLM_RESULT', raw: FEVER_LLM },
-    { type: 'UTTERANCE', text: 'Haan, raat ko' }, { type: 'UTTERANCE', text: 'Pata nahi' }, { type: 'UTTERANCE', text: 'Nahi' },
+    { type: 'UTTERANCE', text: 'Haan, raat ko' }, { type: 'UTTERANCE', text: 'Pata nahi' }, { type: 'UTTERANCE', text: 'Nahi' }, { type: 'UTTERANCE', text: 'Nahi' },
     { type: 'UTTERANCE', text: 'Haan' }, { type: 'SUBMIT' }]));
   eq(r2.st.submitted, true); eq(r2.said[r2.said.length - 1], 'Aapka token 3 hai.');
 });
 test('flow: readback correction replaces answer', () => {
   const r = run(startEv.concat([
     { type: 'UTTERANCE', text: 'Teen din se bukhar hai, kabhi aata kabhi jaata' }, { type: 'LLM_RESULT', raw: FEVER_LLM },
-    { type: 'UTTERANCE', text: 'Haan, raat ko' }, { type: 'UTTERANCE', text: 'Pata nahi' }, { type: 'UTTERANCE', text: 'Nahi' },
+    { type: 'UTTERANCE', text: 'Haan, raat ko' }, { type: 'UTTERANCE', text: 'Pata nahi' }, { type: 'UTTERANCE', text: 'Nahi' }, { type: 'UTTERANCE', text: 'Nahi' },
     { type: 'UTTERANCE', text: 'Nahi, do din se' }]));
   eq(r.st.answers.f1.quote, 'do din se'); eq(r.st.step, 'readback');
   ok(verifyQuote('do din se', r.st.transcript.map(t => t.text).join(' ')));
@@ -408,7 +410,7 @@ test('flow: no answer 8s -> reask once, then not_asked', () => {
 });
 test('flow: LLM failure -> bank order', () => {
   const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar' }, { type: 'LLM_FAILED' }]));
-  eq(r.st.plan.map(p => p.id), ['f1', 'f2', 'f3', 'f4', 'f5', 'f6']); eq(r.st.step, 'questions');
+  eq(r.st.plan.map(p => p.id), ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'open1']); eq(r.st.step, 'questions');
 });
 test('flow: STT engine switch keeps transcript', () => {
   const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'STT_FAILED', engine: 'wispr' }]));
@@ -484,8 +486,8 @@ test('demo: running twice gives tokens 1-3 then 4-6, no repeats', () => {
   eq(toks, [1, 2, 3, 4, 5, 6]);
 });
 test('demo script text matches demo-script.md', () => {
-  eq(DEMO_SCRIPTS[0].utterances, ['Teen din se bukhar hai, kabhi aata hai kabhi jaata hai.', 'Haan, raat ko thand lagti hai.', 'Thoda sa.', 'Nahi.', 'Pata nahi, mummy ne di thi.', 'Haan, sahi hai.']);
-  eq(DEMO_SCRIPTS[1].utterances, ['Pet mein dard hai, do din se. Khoon nahi aaya.', 'Naabhi ke upar.', 'Haan, khane ke baad.', 'Ek baar.', 'Haan, Brufen li thi.', 'Haan, sahi hai.']);
+  eq(DEMO_SCRIPTS[0].utterances, ['Teen din se bukhar hai, kabhi aata hai kabhi jaata hai.', 'Haan, raat ko thand lagti hai.', 'Thoda sa.', 'Nahi.', 'Pata nahi, mummy ne di thi.', 'Nahi.', 'Haan, sahi hai.']);
+  eq(DEMO_SCRIPTS[1].utterances, ['Pet mein dard hai, do din se. Khoon nahi aaya.', 'Naabhi ke upar.', 'Haan, khane ke baad.', 'Ek baar.', 'Haan, Brufen li thi.', 'Thoda sar dard bhi hai.', 'Haan, sahi hai.']);
   eq(DEMO_SCRIPTS[2].utterances[0], 'Mere papa ko seene mein dard hai, aur saans phool rahi hai.');
   eq(DEMO_SCRIPTS[2].who, 'family');
 });
@@ -493,7 +495,7 @@ test('demo script text matches demo-script.md', () => {
   test('stomach demo (' + (useLlm ? 'canned LLM' : 'no-LLM fallback') + '): blood denied, painkillers said, no flag', () => {
     const d = { tokenCounter: 0 }, r = playDemo(DEMO_SCRIPTS[1], useLlm, d);
     eq(r.st.flags.length, 0);
-    eq(r.st.plan.map(p => p.id), ['s1', 's3', 's4', 's6']);
+    eq(r.st.plan.map(p => p.id), ['s1', 's3', 's4', 's6', 'open1']);
     const sum = buildSummary(r.st, BANK), line = id => sum.lines.find(l => l.key === id);
     eq(line('s5').status, 'denied'); eq(line('s5').quote, 'Khoon nahi aaya'); eq(line('s5').quoteOk, true);
     eq(line('s2').status, 'said'); ok(/do din se/i.test(line('s2').quote)); eq(line('s2').quoteOk, true);
@@ -505,7 +507,7 @@ test('demo script text matches demo-script.md', () => {
 test('fever demo: f6 medicines is dont_know, plan skips f1/f2', () => {
   [true, false].forEach(useLlm => {
     const r = playDemo(DEMO_SCRIPTS[0], useLlm, { tokenCounter: 0 });
-    eq(r.st.plan.map(p => p.id), ['f3', 'f4', 'f5', 'f6']);
+    eq(r.st.plan.map(p => p.id), ['f3', 'f4', 'f5', 'f6', 'open1']);
     eq(r.st.answers.f6.status, 'dont_know'); eq(r.st.answers.f1.status, 'said'); eq(r.st.answers.f2.status, 'said'); eq(r.st.submitted, true);
   });
 });
@@ -541,7 +543,7 @@ test('keyword answers: durations and on/off', () => {
 });
 test('fallback plan keeps bank order, topic-aware, includes s6', () => {
   const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'Pet mein dard hai, do din se. Khoon nahi aaya.' }, { type: 'LLM_FAILED' }]));
-  eq(r.st.plan.map(p => p.id), ['s1', 's3', 's4', 's6']);
+  eq(r.st.plan.map(p => p.id), ['s1', 's3', 's4', 's6', 'open1']);
   eq(fallbackPlan(BANK, ['s2', 's5'], 6, 'Stomach pain').map(p => p.id), ['s1', 's3', 's4', 's6']);
 });
 
@@ -601,7 +603,7 @@ test('spoken hi: every Hindi bank question fully converted', () => {
 test('flow: readback shows clean rows, speaks a sequence', () => {
   const r = run(startEv.concat([
     { type: 'UTTERANCE', text: 'Teen din se bukhar hai, kabhi aata kabhi jaata' }, { type: 'LLM_RESULT', raw: FEVER_LLM },
-    { type: 'UTTERANCE', text: 'Haan, raat ko thand lagti hai' }, { type: 'UTTERANCE', text: 'Pata nahi' }, { type: 'UTTERANCE', text: 'Nahi' }]));
+    { type: 'UTTERANCE', text: 'Haan, raat ko thand lagti hai' }, { type: 'UTTERANCE', text: 'Pata nahi' }, { type: 'UTTERANCE', text: 'Nahi' }, { type: 'UTTERANCE', text: 'Nahi' }]));
   const rb = r.fx.filter(f => f.kind === 'readback').pop();
   eq(rb.rows[0].label, 'Takleef'); eq(rb.rows[0].line, 'Teen din se bukhar hai, kabhi aata kabhi jaata');
   eq(rb.rows.find(x => x.label === 'Thand').line, 'Haan, raat ko'); eq(rb.rows.find(x => x.label === 'Badan dard').line, 'Pata nahi');
@@ -625,7 +627,7 @@ test('cleanAnswer keeps question words inside the answer', () => eq(answerLine(c
 // =====================================================================
 const LC5 = ['hi', 'mr', 'te', 'bn', 'en'];
 const RB_EV = startEv.concat([{ type: 'UTTERANCE', text: 'Teen din se bukhar hai, kabhi aata kabhi jaata' }, { type: 'LLM_RESULT', raw: FEVER_LLM },
-  { type: 'UTTERANCE', text: 'Haan, raat ko' }, { type: 'UTTERANCE', text: 'Pata nahi' }, { type: 'UTTERANCE', text: 'Nahi' }]);
+  { type: 'UTTERANCE', text: 'Haan, raat ko' }, { type: 'UTTERANCE', text: 'Pata nahi' }, { type: 'UTTERANCE', text: 'Nahi' }, { type: 'UTTERANCE', text: 'Nahi' }]); // last: the open question
 const SUBMIT_EV = RB_EV.concat([{ type: 'UTTERANCE', text: 'Haan' }]);
 
 // ---------- A1: nahi at submit never deletes ----------
@@ -734,19 +736,19 @@ test('B4: joinSpeechResults joins finals and a trailing interim', () => {
 // ---------- B5: progress ----------
 test('B5: progress {current,total} from the plan', () => {
   const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: FEVER_LLM }]));
-  eq(progressOf(r.st), { current: 1, total: 3 });
+  eq(progressOf(r.st), { current: 1, total: 4 });
   const r2 = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: FEVER_LLM }, { type: 'UTTERANCE', text: 'Haan' }]));
-  eq(progressOf(r2.st), { current: 2, total: 3 });
+  eq(progressOf(r2.st), { current: 2, total: 4 });
   eq(progressOf(run(startEv).st), null);
-  const q = r2.fx.filter(f => f.kind === 'question').pop(); eq(q.progress, { current: 2, total: 3 });
+  const q = r2.fx.filter(f => f.kind === 'question').pop(); eq(q.progress, { current: 2, total: 4 });
 });
 test('B5: "Bas N sawaal aur" once, at the first question, all languages', () => {
   const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: FEVER_LLM }, { type: 'UTTERANCE', text: 'Haan' }, { type: 'UTTERANCE', text: 'Nahi' }]));
-  eq(r.said.filter(t => t === 'Bas 3 sawaal aur.').length, 1);
-  const first = r.said.indexOf('Bas 3 sawaal aur.'); ok(first >= 0 && /thand lagti hai/.test(r.said[first + 1]));
+  eq(r.said.filter(t => t === 'Bas 4 sawaal aur.').length, 1);
+  const first = r.said.indexOf('Bas 4 sawaal aur.'); ok(first >= 0 && /thand lagti hai/.test(r.said[first + 1]));
   LC5.forEach(l => { ok(STR[l].questionsLeft && STR[l].questionsLeft.indexOf('{n}') >= 0, l); });
-  const rt = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: FEVER_LLM }, { type: 'UTTERANCE', text: 'Haan' }, { type: 'UTTERANCE', text: 'Haan' }, { type: 'UTTERANCE', text: 'Haan' }, { type: 'READBACK_CHANGE' }, { type: 'ROW_PICKED', key: 'f3' }]));
-  eq(rt.said.filter(t => t === 'Bas 3 sawaal aur.').length, 1, 're-ask must not repeat the count');
+  const rt = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: FEVER_LLM }, { type: 'UTTERANCE', text: 'Haan' }, { type: 'UTTERANCE', text: 'Haan' }, { type: 'UTTERANCE', text: 'Haan' }, { type: 'UTTERANCE', text: 'Nahi' }, { type: 'READBACK_CHANGE' }, { type: 'ROW_PICKED', key: 'f3' }]));
+  eq(rt.said.filter(t => t === 'Bas 4 sawaal aur.').length, 1, 're-ask must not repeat the count');
 });
 
 // ---------- B9: escalating no-answer ----------
@@ -808,7 +810,7 @@ test('B10: READBACK_CONFIRM button submits step', () => eq(run(RB_EV.concat([{ t
 // ---------- B11: family cue ----------
 test('B11: family cue before the read-back, only for family', () => {
   const fam = startEv.slice(0, 2).concat([{ type: 'WHO_CHOSEN', who: 'family' }, { type: 'AGE_CHOSEN', band: null }, { type: 'SEX_CHOSEN', sex: null },
-    { type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: JSON.stringify({ questions: [{ text: 'Kya pasina aa raha hai?' }] }) }, { type: 'UTTERANCE', text: 'Haan' }]);
+    { type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: JSON.stringify({ questions: [{ text: 'Kya pasina aa raha hai?' }] }) }, { type: 'UTTERANCE', text: 'Haan' }, { type: 'UTTERANCE', text: 'Nahi' }]);
   const r = run(fam), i = r.said.indexOf('Aap unki taraf se bata rahe hain.'); ok(i >= 0);
   eq(r.fx.filter(f => f.type === 'speak')[i + 1].kind, 'readback');
   eq(run(RB_EV).said.indexOf('Aap unki taraf se bata rahe hain.'), -1);
@@ -1010,6 +1012,221 @@ test('retry, retry2, giveup, mismatch and deflect are notes, never the question'
   ok(noteKinds(run(startEv.concat([{ type: 'TIMEOUT' }])).fx).indexOf('retry') >= 0); // complaint
 });
 test('questions never carry the note flag', () => run(NQ).fx.filter(f => f.type === 'speak' && f.kind === 'question').forEach(f => ok(!f.note)));
+
+// =====================================================================
+// Tester round 3: flash-card matching, sex everywhere, topic-only questions + open question
+// =====================================================================
+// ---------- 1. matchCard: every card step accepts the exact text, a paraphrase and a mishearing ----------
+const mid = (t, cards, lang) => { const m = matchCard(t, cards, lang); return m ? m.id : null; };
+test('matchCard: label tokens, synonyms, case and diacritics', () => {
+  const cards = [{ id: 'a', labels: { hi: 'Lagataar', en: 'Continuous' }, synonyms: ['din raat'] }, { id: 'b', labels: ['Aata-jaata'], synonyms: ['kabhi kabhi'] }];
+  eq(mid('LAGATAAR', cards), 'a'); eq(mid('din raat rehta hai', cards), 'a'); eq(mid('kabhi kabhi', cards), 'b'); eq(mid('Kābhī kābhī', cards), 'b');
+  eq(mid('xyz', cards), null); eq(mid('', cards), null); eq(mid('hello', []), null);
+});
+test('matchCard: fuzzy tolerates a mishearing, exact beats fuzzy, ties go to the earlier card', () => {
+  const cards = [{ id: 'hi', labels: ['Hindi'], synonyms: [] }, { id: 'mr', labels: ['Marathi'], synonyms: [] }];
+  const m = matchCard('hindee', cards); eq(m.id, 'hi'); eq(m.via, 'fuzzy');
+  eq(matchCard('hindi', cards).via, 'exact'); eq(mid('marathee', cards), 'mr'); eq(mid('hind', cards), null); // too short to fuzz
+  const tie = matchCard('x', [{ id: 'a', synonyms: ['x'] }, { id: 'b', synonyms: ['x'] }]); eq(tie.id, 'a'); eq(tie.ambiguous, true);
+});
+test('matchCard: patterns with * need a word in the gap', () => {
+  const c = [{ id: 'fam', synonyms: ['mere * ke liye', 'for my *'] }];
+  eq(mid('mere papa ke liye', c), 'fam'); eq(mid('this is for my mother', c), 'fam'); eq(mid('mere ke liye', c), null); eq(mid('for my', c), null);
+});
+// language
+[['Hindi', 'hi'], ['hindi mein bolunga', 'hi'], ['hindee', 'hi'], ['हिंदी', 'hi'], ['marathi madhe', 'mr'], ['मराठी', 'mr'], ['bangla', 'bn'], ['bengali', 'bn'], ['telugu lo', 'te'], ['English mein', 'en'], ['angrezi', 'en'], ['hindi bolungi', 'hi']]
+  .forEach(([t, l]) => test('language card: "' + t + '" -> ' + l, () => eq(parseLanguageChoice(t), l)));
+test('language card: unknown speech picks nothing', () => eq(parseLanguageChoice('umm kuch'), null));
+test('language: just talking in a language picks it (no card named)', () => {
+  const r = run([{ type: 'START' }, { type: 'UTTERANCE', text: 'mala khup taap aahe ani mala thandi vajte' }]); eq(r.st.lang, 'mr'); eq(r.st.step, 'who');
+  eq(run([{ type: 'START' }, { type: 'UTTERANCE', text: 'hindee' }]).st.lang, 'hi'); eq(run([{ type: 'START' }, { type: 'UTTERANCE', text: 'kuch nahi' }]).st.step, 'language'); // asks again
+});
+// who
+[['Parivaar se', 'family'], ['mere papa ke liye', 'family'], ['mummy ke liye', 'family'], ['for my wife', 'family'], ['pariwar', 'family'], ['meri beti ke liye bol raha hoon', 'family'], ['Main patient hoon', 'self'], ['khud', 'self'], ['apne liye', 'self'], ['main hi patient', 'self'], ['myself', 'self'], ['patiant', 'self'], ['मैं', 'self'], ['परिवार', 'family']]
+  .forEach(([t, w]) => test('who card: "' + t + '" -> ' + w, () => eq(parseWho(t, 'hi'), w)));
+test('who: native label of the current language, and a spoken reply moves on', () => {
+  eq(parseWho(STR.mr.whoFamily, 'mr'), 'family'); eq(parseWho(STR.te.whoSelf, 'te'), 'self'); eq(parseWho(STR.bn.whoSelf, 'bn'), 'self');
+  const r = run(startEv.slice(0, 2).concat([{ type: 'UTTERANCE', text: 'mere papa ke liye' }])); eq(r.st.who, 'family'); eq(r.st.step, 'age');
+  eq(run(startEv.slice(0, 2).concat([{ type: 'UTTERANCE', text: 'hmm kya' }])).st.step, 'who'); // no match: asked again
+});
+// age
+[['60+', 'a60p'], ['pachpan saal', 'a41_60'], ['bachcha hai', 'u5'], ['budhaa', 'a60p'], ['bacchaa', 'u5'], ['buzurg', 'a60p']].forEach(([t, b]) => test('age card: "' + t + '" -> ' + b, () => eq(parseAgeBand(t), b)));
+test('age card: skip keys and nonsense', () => { eq(parseAgeBand('Chhodiye'), null); eq(parseAgeBand('chodiye'), null); eq(parseAgeBand('hmm'), undefined); });
+// sex
+[['Purush', 'M'], ['mahila hain', 'F'], ['mahela', 'F'], ['Female', 'F'], ['ladki hai', 'F'], ['anya', 'O'], ['other', 'O'], ['aadmi', 'M'], ['purushh', 'M'], ['स्त्री', 'F'], ['পুরুষ', 'M']]
+  .forEach(([t, x]) => test('sex card: "' + t + '" -> ' + x, () => eq(parseSex(t), x)));
+test('sex card: skip, nonsense', () => { eq(parseSex('chhodiye'), null); eq(parseSex('kya'), undefined); });
+// choice
+const F2 = BANK_SEED.find(q => q.id === 'f2');
+[['Lagataar', 'continuous'], ['lagatar rehta hai', 'continuous'], ['lagaataar', 'continuous'], ['Aata-jaata', 'on_off'], ['kabhi kabhi', 'on_off'], ['aata jaata hai', 'on_off'], ['comes and goes', 'on_off'], ['continuos', 'continuous'], ['आता जाता', 'on_off']]
+  .forEach(([t, o]) => test('choice card: "' + t + '" -> ' + o, () => eq(matchChoice(F2, t), o)));
+test('choice card: no match keeps the words as said', () => {
+  eq(matchChoice(F2, 'pata nahi'), null);
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_FAILED' }, { type: 'UTTERANCE', text: 'teen din se' }, { type: 'UTTERANCE', text: 'thoda thoda' }]));
+  eq(r.st.answers.f2.status, 'said'); eq(r.st.answers.f2.quote, 'thoda thoda'); eq(r.st.idx, 2);
+  eq(run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_FAILED' }, { type: 'UTTERANCE', text: 'teen din se' }, { type: 'UTTERANCE', text: 'lagatar' }])).st.answers.f2.choice, 'continuous');
+});
+// yes / no
+[['Nahi', 'denied'], ['nahin', 'denied'], ['nahee', 'denied'], ['Pata nahi', 'dont_know'], ['pata nahee', 'dont_know'], ['Haan', 'said'], ['haan raat ko', 'said']]
+  .forEach(([t, k]) => test('yes/no card: "' + t + '" -> ' + k, () => eq(interpretAnswer(t).kind, k)));
+test('yes/no card: a longer sentence containing a mishearing is still just said', () => eq(interpretAnswer('nahee raat ko aur subah bhi hota hai').kind, 'said'));
+// read-back confirm / change
+[['Haan, sahi hai', 'confirm'], ['sahee hai', 'confirm'], ['sab sahi', 'confirm'], ['होय, बरोबर आहे', 'confirm'], ['అవును, సరైనదే', 'confirm'], ['হ্যাঁ, ঠিক আছে', 'confirm'], ['Yes, that is right', 'confirm'],
+  ['Badlo', 'deny'], ['badalna hai', 'deny'], ['badlo', 'deny'], ['बदला', 'deny'], ['Change', 'deny'], ['మార్చండి', 'deny'], ['বদলান', 'deny']]
+  .forEach(([t, k]) => test('read-back card: "' + t + '" -> ' + k, () => eq(interpretReadbackReply(t).kind, k)));
+test('read-back: spoken "Badlo" opens row picking, spoken "Haan, sahi hai" goes on', () => {
+  eq(run(RB_EV.concat([{ type: 'UTTERANCE', text: 'Badlo' }])).st.step, 'pickrow'); eq(run(RB_EV.concat([{ type: 'UTTERANCE', text: 'Haan, sahi hai' }])).st.step, 'submit');
+});
+// pick a row by saying its label
+test('pick-a-row card: the row label spoken re-asks that row (exact and mishearing)', () => {
+  const r = run(RB_EV.concat([{ type: 'READBACK_CHANGE' }, { type: 'UTTERANCE', text: 'Badan dard' }])); eq(r.st.step, 'reask'); eq(r.st.reaskKey, 'f4');
+  eq(run(RB_EV.concat([{ type: 'READBACK_CHANGE' }, { type: 'UTTERANCE', text: 'badan dardd' }])).st.reaskKey, 'f4');
+  eq(run(RB_EV.concat([{ type: 'READBACK_CHANGE' }, { type: 'UTTERANCE', text: 'kuch aur' }])).st.step, 'pickrow'); // no row: stays
+  eq(matchRow('Takleef', run(RB_EV).st.readbackEntries, 'hi'), 'complaint');
+});
+// submit and erase keys
+[['Submit karein', 'yes'], ['bhej do', 'yes'], ['sabmit karein', 'yes'], ['पाठवा', 'yes'], ['పంపండి', 'yes'], ['পাঠান', 'yes'], ['Submit na karein', 'no'], ['पाठवू नका', 'no'], ['పంపవద్దు', 'no'], ['পাঠাবেন না', 'no'], ['mat bhejo', 'no'], ['nahi', 'no'], ['umm', null]]
+  .forEach(([t, v]) => test('submit card: "' + t + '" -> ' + v, () => eq(submitIntent(t), v)));
+[['Haan', 'yes'], ['होय', 'yes'], ['mita do', 'yes'], ['Nahi', 'no'], ['nahee', 'no'], ['नाही', 'no'], ['లేదు', 'no'], ['umm', null]]
+  .forEach(([t, v]) => test('erase card: "' + t + '" -> ' + v, () => eq(eraseIntent(t), v)));
+test('submit by voice: label, paraphrase and mishearing; "na karein" asks before erasing', () => {
+  eq(run(SUBMIT_EV.concat([{ type: 'UTTERANCE', text: 'Submit karein' }])).st.submitted, true);
+  eq(run(SUBMIT_EV.concat([{ type: 'UTTERANCE', text: 'sabmit karein' }])).st.submitted, true);
+  eq(run(SUBMIT_EV.concat([{ type: 'UTTERANCE', text: 'Submit na karein' }])).st.step, 'confirm_delete');
+  eq(run(SUBMIT_EV.concat([{ type: 'UTTERANCE', text: 'Submit na karein' }, { type: 'UTTERANCE', text: 'nahee' }])).st.step, 'submit');
+});
+
+// ---------- 2. sex shown everywhere ----------
+const SEXP = (age, sex) => ({ id: 'q' + sex, token: 4, submitted: true, submittedAt: 1000, age, sex, lang: 'hi', complaints: ['x'], flags: [{ phraseId: 'chest', label: 'Chest pain', quote: 'seene mein dard' }], transcript: [], answers: {}, plan: [] });
+test('sex: queue row, summary and nurse card carry it even when age was skipped', () => {
+  const p = SEXP(null, 'F');
+  eq(buildDoctorQueue([p])[0].sex, 'F'); eq(buildDoctorQueue([p])[0].age, ''); eq(buildDoctorQueue([p])[0].ageSex, 'F');
+  eq(buildSummary(p, BANK).sex, 'F'); eq(buildNurseAlerts([p], [])[0].sex, 'F');
+});
+test('sex: short words M / F / Other, empty when unknown', () => {
+  eq(buildDoctorQueue([SEXP('a41_60', 'M')])[0].sex, 'M'); eq(buildDoctorQueue([SEXP('a41_60', 'O')])[0].sex, 'Other'); eq(buildDoctorQueue([SEXP('a41_60', null)])[0].sex, '');
+  eq(sexLabel({ sex: 'F' }), 'F'); eq(ageLabel({ age: 'a60p' }), '60+');
+});
+test('sex: voice-parsed sex is stored in the same field as the tapped one', () => {
+  const base = startEv.slice(0, 3).concat([{ type: 'AGE_CHOSEN', band: null }]);
+  const tapped = run(base.concat([{ type: 'SEX_CHOSEN', sex: 'F' }])).st, spoken = run(base.concat([{ type: 'UTTERANCE', text: 'mahila' }])).st;
+  eq(spoken.sex, 'F'); eq(spoken.sex, tapped.sex); eq(spoken.step, 'complaint'); eq(run(base.concat([{ type: 'UTTERANCE', text: 'mahela' }])).st.sex, 'F');
+  const q = buildDoctorQueue([{ ...spoken, submitted: true, token: 1, flags: [] }]); eq(q[0].sex, 'F');
+});
+test('sex: the queue is still in token order (never reordered)', () => {
+  eq(buildDoctorQueue([{ ...SEXP(null, 'M'), id: 'b', token: 9, flags: [] }, { ...SEXP(null, 'F'), id: 'a', token: 2, flags: [] }]).map(r => r.token), [2, 9]);
+});
+
+// ---------- 3. prescription released marker on the queue row ----------
+test('queue rows: rxReleased only once text, explanation and both consents exist; order unchanged', () => {
+  const ps = [{ ...SEXP('a18_40', 'M'), id: 'a', token: 1, flags: [] }, { ...SEXP('a18_40', 'F'), id: 'b', token: 2, flags: [] }];
+  const rx = { '1': { text: 'Tab X', explanation: 'why', doctorConsent: true, patientConsent: true }, '2': { text: 'Tab X', explanation: '', doctorConsent: true, patientConsent: true } };
+  const q = buildDoctorQueue(ps, 0, rx); eq(q.map(r => r.rxReleased), [true, false]); eq(q.map(r => r.token), [1, 2]); eq(buildDoctorQueue(ps)[0].rxReleased, false);
+});
+
+// ---------- 4. topic-only questions and the open question ----------
+const ALL5 = ['hi', 'mr', 'te', 'bn', 'en'];
+test('bank: Chest / breathing topic, six approved seed questions in 5 languages with labels and simple variants', () => {
+  const c = BANK.filter(q => q.topic === 'Chest / breathing'); eq(c.map(q => q.id), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6']);
+  c.forEach(q => { eq(q.status, 'approved'); eq(q.source, 'seed'); ALL5.forEach(l => { ok(q.text[l], q.id + ' ' + l); ok(q.label[l], q.id + ' label ' + l); }); ok(q.simple.hi, q.id + ' simple'); ok(['yesno', 'open', 'choice'].indexOf(q.kind) >= 0); });
+  eq(c[0].kind, 'open'); eq(c[1].text.en, 'Does the pain spread to the arm, jaw or back?'); eq(c[3].text.en, 'Breathless even at rest?');
+  eq(BANK.map(q => q.topic).filter((t, i, a) => a.indexOf(t) === i), ['Fever', 'Stomach pain', 'Chest / breathing', 'General']);
+});
+test('open question: 5 languages and labels', () => {
+  ALL5.forEach(l => { ok(OPEN_QUESTION.text[l], l); ok(OPEN_QUESTION.label[l], l); }); eq(OPEN_QUESTION.text.hi, 'Iske alawa koi aur takleef hai?'); eq(OPEN_QUESTION.label.hi, 'Aur takleef'); eq(OPEN_QUESTION.label.en, 'Other symptoms');
+});
+[['bukhar hai', ['Fever']], ['Mujhe tez bukhaar hai', ['Fever']], ['mere ko taap aahe', ['Fever']], ['बुखार है', ['Fever']], ['జ్వరం ఉంది', ['Fever']], ['জ্বর হয়েছে', ['Fever']], ['high temperature', ['Fever']],
+  ['pet mein dard', ['Stomach pain']], ['pait dukhte', ['Stomach pain']], ['ulti aur dast', ['Stomach pain']], ['loose motion ho rahe hain', ['Stomach pain']], ['पोटात दुखते', ['Stomach pain']], ['కడుపులో నొప్పి', ['Stomach pain']], ['পেটে ব্যথা', ['Stomach pain']], ['gas aur acidity', ['Stomach pain']],
+  ['seene mein dard', ['Chest / breathing']], ['chhaati bhaari hai', ['Chest / breathing']], ['dil ki dhadkan tez', ['Chest / breathing']], ['saans phool rahi hai', ['Chest / breathing']], ['छाती में दर्द', ['Chest / breathing']], ['ఛాతీలో నొప్పి', ['Chest / breathing']], ['বুকে ব্যথা', ['Chest / breathing']], ['ghabrahat ho rahi hai', ['Chest / breathing']],
+  ['bukhar aur pet dard', ['Fever', 'Stomach pain']], ['sar dard', []], ['', []]]
+  .forEach(([t, want]) => test('detectTopics: "' + t + '" -> ' + JSON.stringify(want), () => eq(detectTopics(t, BANK), want)));
+const planOf = (complaint, extra) => run(startEv.concat([{ type: 'UTTERANCE', text: complaint }, extra || { type: 'LLM_FAILED' }]));
+test('topics: a chest complaint asks no fever or stomach questions (no-LLM path)', () => {
+  const r = planOf('Mere papa ko seene mein dard hai'); eq(r.st.plan.map(p => p.id), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'open1']);
+  ok(!r.st.plan.some(p => /^[fs]\d/.test(p.id)));
+});
+test('topics: the LLM path is filtered to the detected topics too', () => {
+  const raw = JSON.stringify({ complaints: ['chest pain'], answered: [{ bankId: 'f1', status: 'said', quote: 'seene' }], questions: [{ bankId: 'f3' }, { bankId: 'c2' }, { bankId: 'f4' }, { bankId: 'c3' }, { bankId: 's1' }] });
+  const r = planOf('seene mein dard hai', { type: 'LLM_RESULT', raw });
+  eq(r.st.plan.map(p => p.id), ['c2', 'c3', 'open1']); eq(r.st.answers.f1, undefined);
+  const req = run(startEv.concat([{ type: 'UTTERANCE', text: 'seene mein dard hai' }])).fx.find(f => f.type === 'llm').request;
+  ok(req.user.indexOf('"f1"') < 0 && req.user.indexOf('"c1"') > 0); // the model is only shown the chest questions
+  // the LLM chose only other topics: fall back to the detected topic
+  eq(planOf('seene mein dard hai', { type: 'LLM_RESULT', raw: JSON.stringify({ questions: [{ bankId: 'f3' }] }) }).st.plan.map(p => p.id), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'open1']);
+});
+test('topics: fever plus stomach asks both, interleaved in bank order, cap 6 + open', () => {
+  const r = planOf('bukhar hai aur pet dard bhi'); eq(r.st.plan.map(p => p.id), ['f1', 's1', 'f2', 's2', 'f3', 's3', 'open1']);
+  const l = planOf('bukhar hai aur pet dard bhi', { type: 'LLM_RESULT', raw: JSON.stringify({ questions: ['f1', 'f2', 'f3', 'f4', 's1', 's2', 's3'].map(bankId => ({ bankId })) }) });
+  eq(l.st.plan.map(p => p.id), ['f1', 's1', 'f2', 's2', 'f3', 's3', 'open1']);
+  eq(r.st.plan.length - 1 <= ERROR_POLICY.maxQuestions, true);
+});
+test('topics: an unknown complaint asks only General approved questions, never another topic\'s', () => {
+  eq(planOf('sar dard hai').st.plan.map(p => p.id), ['open1']);
+  const bank2 = BANK.map(q => q.id === 'x1' ? { ...q, status: 'approved' } : q);
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'sar dard hai' }, { type: 'LLM_FAILED' }]), { bank: bank2, phrases: RED_FLAG_SEEDS });
+  eq(r.st.plan.map(p => p.id), ['x1', 'open1']);
+  eq(r.st.step, 'questions'); eq(planOf('sar dard hai', { type: 'LLM_RESULT', raw: JSON.stringify({ questions: [{ bankId: 'f3' }, { bankId: 's1' }] }) }).st.plan.map(p => p.id), ['open1']);
+});
+test('topics: keyword answers are only recorded for the detected topics', () => {
+  const r = planOf('seene mein dard hai, khoon nahi aaya'); eq(r.st.answers.s5, undefined);
+  eq(planOf('pet mein dard hai, khoon nahi aaya').st.answers.s5.status, 'denied');
+});
+test('open question: always the last item, whichever path built the plan', () => {
+  ['bukhar hai', 'pet dard hai', 'seene mein dard', 'sar dard', 'bukhar aur pet dard'].forEach(c => { const p = planOf(c).st.plan; eq(p[p.length - 1].id, 'open1'); eq(p.filter(x => x.id === 'open1').length, 1); });
+  const ai = planOf('bukhar hai', { type: 'LLM_RESULT', raw: JSON.stringify({ questions: [{ text: 'Any cough?' }] }) }).st.plan; eq(ai.map(p => p.id), ['ai1', 'open1']); eq(ai[0].tag, 'AI-suggested');
+  const r = planOf('bukhar hai'); eq(r.st.plan[6].kind, 'open'); eq(r.st.plan[6].source, 'open'); eq(r.st.plan[6].tag, null);
+});
+test('open question: spoken last, in the patient\'s language', () => {
+  const r = planOf('bukhar hai'), spoken = r.said.filter(t => t.indexOf('Iske alawa koi aur takleef hai?') === 0); eq(spoken.length, 0); // not asked until the topic questions are done
+  const done = run(startEv.concat([{ type: 'UTTERANCE', text: 'sar dard hai' }, { type: 'LLM_FAILED' }])); eq(done.said[done.said.length - 1], 'Iske alawa koi aur takleef hai?');
+  eq(done.st.step, 'questions'); eq(answerOptions(done.st.plan[0], 'hi'), []);
+});
+const OPENQ = startEv.concat([{ type: 'UTTERANCE', text: 'sar dard hai' }, { type: 'LLM_FAILED' }]); // plan = [open1]
+test('open question: "thoda sar dard bhi hai" is kept as the exact quote, own row, read back', () => {
+  const r = run(OPENQ.concat([{ type: 'UTTERANCE', text: 'thoda sar dard bhi hai' }]));
+  eq(r.st.answers.open1.status, 'said'); eq(r.st.answers.open1.quote, 'thoda sar dard bhi hai'); eq(r.st.step, 'readback'); eq(r.st.plan.length, 1); // no further questions
+  const rb = r.fx.filter(f => f.kind === 'readback').pop(); eq(rb.rows.find(x => x.label === 'Aur takleef').line, 'thoda sar dard bhi hai');
+  ok(rb.text.indexOf('Aur takleef, thoda sar dard bhi hai.') > 0);
+  const line = buildSummary({ ...r.st, submitted: true, token: 1 }, BANK).lines.find(l => l.key === 'open1');
+  eq(line.question, 'Other symptoms (open question)'); eq(line.quote, 'thoda sar dard bhi hai'); eq(line.quoteOk, true); eq(line.aiTag, ''); eq(line.source, 'open'); eq(line.status, 'said');
+});
+['nahi', 'bas', 'kuch nahi', 'nahi, bas', 'Nahi bas itna hi', 'koi nahi'].forEach(t => test('open question: "' + t + '" means none', () => {
+  const r = run(OPENQ.concat([{ type: 'UTTERANCE', text: t }])); eq(r.st.answers.open1.status, 'none'); eq(r.st.answers.open1.quote, t);
+  const line = buildSummary({ ...r.st, submitted: true, token: 1 }, BANK).lines.find(l => l.key === 'open1');
+  eq(line.status, 'none'); eq(line.chip, 'None'); eq(line.cleaned, 'none'); eq(line.quote, t);
+  eq(r.fx.filter(f => f.kind === 'readback').pop().rows.find(x => x.label === 'Aur takleef').line, 'Koi nahi');
+}));
+['nahi, pet mein bhi dard hai', 'kuch kuch bukhar', 'aur dard hai'].forEach(t => test('open question: "' + t + '" is NOT none', () => eq(run(OPENQ.concat([{ type: 'UTTERANCE', text: t }])).st.answers.open1.status, 'said')));
+test('open question: the answer is red-flag checked like every utterance, patient is never told', () => {
+  const r = run(OPENQ.concat([{ type: 'UTTERANCE', text: 'haan seene mein dard bhi hai' }]));
+  eq(r.st.flags.length, 1); eq(r.st.flags[0].phraseId, 'chest'); eq(r.st.flags[0].at, 'questions'); eq(r.st.step, 'readback');
+  ok(r.said.join(' ').toLowerCase().indexOf('flag') < 0 && r.said.join(' ').toLowerCase().indexOf('emergency') < 0);
+  eq(buildNurseAlerts([{ ...r.st, submitted: true, token: 1 }], [])[0].label, 'Chest pain');
+});
+test('open question: a "none" in the open question can still be corrected from the read-back', () => {
+  const r = run(OPENQ.concat([{ type: 'UTTERANCE', text: 'nahi' }, { type: 'READBACK_CHANGE' }, { type: 'ROW_PICKED', key: 'open1' }, { type: 'UTTERANCE', text: 'khujli bhi hai' }]));
+  eq(r.st.answers.open1.status, 'said'); eq(r.st.answers.open1.quote, 'khujli bhi hai'); eq(r.st.step, 'readback');
+});
+test('open question: silence twice leaves it not asked, nothing is invented', () => {
+  const r = run(OPENQ.concat([{ type: 'TIMEOUT' }, { type: 'TIMEOUT' }])); eq(r.st.answers.open1.status, 'not_asked'); eq(r.st.step, 'readback'); // the complaint is still read back; the open row is skipped
+});
+test('chest complaints still reach the nurse; the doctor queue is never reordered', () => {
+  const d = { tokenCounter: 0 }, ps = DEMO_SCRIPTS.map(sc => playDemo(sc, true, d).st);
+  eq(buildNurseAlerts(ps, [])[0].token, 3); eq(buildDoctorQueue(ps.slice().reverse()).map(x => x.token), [1, 2, 3]);
+});
+[true, false].forEach(useLlm => test('family chest demo (' + (useLlm ? 'canned LLM' : 'no-LLM') + '): chest questions, scripted answers, open question, flagged', () => {
+  const r = playDemo(DEMO_SCRIPTS[2], useLlm, { tokenCounter: 0 });
+  eq(r.st.plan.map(p => p.id), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'open1']); eq(r.st.submitted, true); ok(r.st.flags.length >= 1);
+  ['c1', 'c2', 'c3', 'c4'].forEach(id => eq(r.st.answers[id].status, 'said')); eq(r.st.answers.open1.status, 'none'); eq(r.st.answers.c5.status, 'denied');
+  ok(!r.st.plan.some(p => /^[fs]\d/.test(p.id)));
+}));
+test('fever and stomach demos: open question answered "nahi" / "thoda sar dard bhi hai"', () => {
+  [true, false].forEach(useLlm => {
+    const f = playDemo(DEMO_SCRIPTS[0], useLlm, { tokenCounter: 0 }), s = playDemo(DEMO_SCRIPTS[1], useLlm, { tokenCounter: 0 });
+    eq(f.st.answers.open1.status, 'none'); eq(s.st.answers.open1.status, 'said'); eq(s.st.answers.open1.quote, 'Thoda sar dard bhi hai.'); eq(f.st.step, 'done'); eq(s.st.step, 'done'); eq(s.st.flags.length, 0);
+  });
+});
+test('chest synonym alias for doctor-added questions', () => eq(parseDoctorQuestion('Chest mein arm dard bhi poochho.').topic, 'Chest / breathing'));
 
 print('PASS ' + __pass + '  FAIL ' + __fail);
 if (__fail) throw new Error('tests failed');

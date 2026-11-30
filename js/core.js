@@ -1,6 +1,7 @@
 // Pure logic for Nabz. Imports only from data.js. No DOM, no network, no storage.
 import { HI_SPOKEN,
   LANGS, RED_FLAG_SEEDS, NEGATORS, UNSURE_MARKERS, CLAUSE_WORDS, FILLER_WORDS, STR, LANG_MARKERS, SCRIPT_LANG,
+  TOPIC_KEYWORDS, OPEN_QUESTION, OPEN_ROW_LABEL, NONE_WORDS, LANG_SYNONYMS, WHO_SYNONYMS, SUBMIT_SYNONYMS, READBACK_SYNONYMS, ERASE_SYNONYMS, BANK_SEED,
   YES_WORDS, NO_WORDS, DONT_KNOW, CHOICE_SYNONYMS, NUMBER_WORDS, EN_UNITS, EN_TENS, AGE_YOUNG_WORDS, AGE_OLD_WORDS, SKIP_PHRASES, NOISE_WORDS, NEUTRAL_WORDS, WRONG_WORDS, NOT_UNDERSTOOD, DIAGNOSIS_REQUESTS, WHY_WORDS, HOW_WORDS, KNOWN_MEDICINES, FILLER_ANSWER, YNK, AGE_BANDS, SEX_OPTIONS,
 } from './data.js';
 
@@ -47,6 +48,88 @@ function phraseIn(tokens, phrase) { // contiguous exact match of a (multi-word) 
   return -1;
 }
 function hasPhrase(text, list) { const t = words(text); return list.some(p => phraseIn(t, p) >= 0); }
+
+// =====================================================================
+// Flash-card matching. ONE matcher for every step that shows cards or keys (language, who, age, sex,
+// choice, yes/no, read-back, row pick, submit, erase). A card = { id, labels, synonyms, noTokens? }:
+// labels is a string, a list or { lang: string }; synonyms is a list ('*' inside a phrase = any word or words).
+// A card matches when (a) a synonym phrase, a whole label or a label word appears in the utterance (case-, diacritic- and
+// script-agnostic), or (b) a word-by-word fuzzy match is close enough (edit distance / length <= 0.3: "hindee", "mahela").
+// Returns { id, score, via: 'exact' | 'fuzzy', ambiguous } for the best card (a tie goes to the earlier card, flagged ambiguous), or null.
+// =====================================================================
+const foldLatin = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').normalize('NFC');
+const cardTokens = text => words(foldLatin(text));
+const cpLen = w => Array.from(w).length;
+const phon = w => /^[a-z]+$/.test(w) ? w.replace(/ee/g, 'i').replace(/oo/g, 'u').replace(/(.)\1+/g, '$1') : w; // hindee = hindi, lagataar = lagatar
+const GAP_OK = ['hai', 'hain', 'he', 'ji', 'toh', 'bhi', 'ka', 'ki', 'ke', 'ho']; // one of these may sit between the words of a phrase
+const LABEL_STOP = ['hai', 'hain', 'hoon', 'main', 'mein', 'the', 'and', 'for', 'karein', 'से', 'है', 'हैं', 'में', 'का', 'की', 'के', 'आहे', 'आहेत', 'ఉంది', 'ఉందా', 'আছে', 'কি', 'না'];
+const cardTexts = o => o == null ? [] : typeof o === 'string' ? [o] : Array.isArray(o) ? o.filter(Boolean) : Object.keys(o).map(k => o[k]).filter(Boolean);
+function fuzzyRatio(a, b) { // 0 = same, null = too different or too short to fuzz
+  if (a === b) return 0;
+  const x = phon(a), y = phon(b);
+  if (x === y) return 0;
+  if (cpLen(x) < 5 || cpLen(y) < 5) return null;
+  const r = editDistance(x, y) / Math.max(cpLen(x), cpLen(y));
+  return r <= 0.3 ? r : null;
+}
+function findSeq(toks, seq, from) {
+  for (let s = from; s < toks.length; s++) {
+    if (toks[s] !== seq[0]) continue;
+    let i = s, k = 1;
+    while (k < seq.length) {
+      if (toks[i + 1] === seq[k]) { i++; k++; }
+      else if (GAP_OK.indexOf(toks[i + 1]) >= 0 && toks[i + 2] === seq[k]) { i += 2; k++; }
+      else break;
+    }
+    if (k === seq.length) return { s, e: i };
+  }
+  return null;
+}
+function exactScore(toks, raw) { // 0 = no match; a longer phrase scores higher
+  const str = String(raw), parts = str.split('*').map(cardTokens).filter(p => p.length);
+  if (!parts.length) return 0;
+  let from = 0, n = 0, end = -1;
+  for (let i = 0; i < parts.length; i++) {
+    const m = findSeq(toks, parts[i], i === 0 ? 0 : end + 2); // a '*' needs at least one word
+    if (!m) return 0;
+    end = m.e; n += parts[i].length;
+  }
+  if (/\*\s*$/.test(str) && end + 1 >= toks.length) return 0;
+  return 10 + n + cardTokens(str).join('').length / 100;
+}
+function fuzzyScore(toks, raw) {
+  if (String(raw).indexOf('*') >= 0) return 0;
+  const seq = cardTokens(raw);
+  let best = 0;
+  for (let s = 0; seq.length && s + seq.length <= toks.length; s++) {
+    let sum = 0, ok = true;
+    for (let i = 0; i < seq.length && ok; i++) { const r = fuzzyRatio(toks[s + i], seq[i]); if (r == null) ok = false; else sum += r; }
+    if (ok) best = Math.max(best, seq.length - sum + 0.01);
+  }
+  return best;
+}
+const labelWord = w => LABEL_STOP.indexOf(w) < 0 && cpLen(w) >= (/^[a-z]+$/.test(w) ? 4 : 3);
+export function matchCard(utterance, cards, lang) {
+  const toks = cardTokens(utterance);
+  if (!toks.length || !cards || !cards.length) return null;
+  const res = [];
+  cards.forEach((c, ci) => {
+    let best = 0, via = '';
+    const take = (sc, v) => { if (sc > best) { best = sc; via = v; } };
+    const labelsByLang = c.labels && typeof c.labels === 'object' && !Array.isArray(c.labels) ? c.labels : {};
+    cardTexts(c.labels).concat(cardTexts(c.synonyms)).forEach(p => {
+      const e = exactScore(toks, p);
+      if (e) take(e + (lang && labelsByLang[lang] === p ? 0.005 : 0), 'exact'); else take(fuzzyScore(toks, p), 'fuzzy');
+    });
+    if (!c.noTokens) cardTexts(c.labels).forEach(l => cardTokens(l).filter(labelWord).forEach(w => {
+      const e = exactScore(toks, w); if (e) take(8 + w.length / 100, 'exact'); else take(fuzzyScore(toks, w) * 0.8, 'fuzzy');
+    }));
+    if (best > 0) res.push({ id: c.id, score: best, via, ci });
+  });
+  if (!res.length) return null;
+  res.sort((a, b) => b.score - a.score || a.ci - b.ci);
+  return { id: res[0].id, score: res[0].score, via: res[0].via, ambiguous: res.length > 1 && Math.abs(res[0].score - res[1].score) < 1e-6 };
+}
 // Web Speech with continuous=true returns many results: join them (finals plus a trailing interim) into one utterance.
 export function joinSpeechResults(list) {
   const parts = (list || []).filter(r => r && String(r.transcript || '').trim()), confs = parts.map(r => r.confidence).filter(c => typeof c === 'number' && c > 0);
@@ -203,9 +286,12 @@ function spokenNumber(tokens) {
 }
 const bandOf = n => n < 5 ? 'u5' : n <= 17 ? 'a5_17' : n <= 40 ? 'a18_40' : n <= 60 ? 'a41_60' : 'a60p';
 // null = skipped on purpose, undefined = could not be understood.
+const SKIP_CARD = { id: 'skip', labels: [], synonyms: SKIP_WORDS.concat(SKIP_PHRASES, DONT_KNOW), noTokens: true };
+const isSkip = (text, t) => t.some(w => SKIP_WORDS.indexOf(w) >= 0) || hasPhrase(text, DONT_KNOW) || hasPhrase(text, SKIP_PHRASES) || !!matchCard(text, [SKIP_CARD]);
+const AGE_WORD_CARDS = [{ id: 'a60p', labels: [], synonyms: AGE_OLD_WORDS, noTokens: true }, { id: 'u5', labels: [], synonyms: AGE_YOUNG_WORDS, noTokens: true }]; // old first, as before
 export function parseAgeBand(text) {
   const t = words(digitsToAscii(text));
-  if (t.some(w => SKIP_WORDS.indexOf(w) >= 0) || hasPhrase(text, DONT_KNOW) || hasPhrase(text, SKIP_PHRASES)) return null;
+  if (isSkip(text, t)) return null;
   const num = spokenNumber(t);
   if (num) {
     let n = num.n;
@@ -216,19 +302,20 @@ export function parseAgeBand(text) {
     else if (rest.some(w => DOWN_WORDS.indexOf(w) >= 0)) n -= 1;
     return bandOf(n);
   }
-  if (t.some(w => AGE_OLD_WORDS.indexOf(w) >= 0)) return 'a60p';
-  if (t.some(w => AGE_YOUNG_WORDS.indexOf(w) >= 0)) return 'u5';
-  return undefined;
+  const m = matchCard(text, AGE_WORD_CARDS);
+  return m ? m.id : undefined;
 }
 const SEX_WORDS = { M: ['m', 'male', 'man', 'gents', 'gent', 'gentleman', 'boy', 'purush', 'mard', 'aadmi', 'admi', 'ladka', 'bhai', 'bete', 'beta', 'पुरुष', 'आदमी', 'मर्द', 'लड़का', 'भाई', 'पुरुष', 'పురుషుడు', 'পুরুষ'],
   F: ['f', 'female', 'woman', 'ladies', 'lady', 'girl', 'mahila', 'aurat', 'stri', 'stree', 'ladki', 'behen', 'behan', 'beti', 'didi', 'bahan', 'औरत', 'लड़की', 'बहन', 'स्त्री', 'महिला', 'స్త్రీ', 'মহিলা', 'মেয়ে'],
   O: ['other', 'anya', 'transgender', 'itar', 'इतर', 'अन्य', 'ఇతర', 'অন্য'] };
+const sexCards = () => SEX_OPTIONS.map(o => ({ id: o.id, labels: o.label, synonyms: SEX_WORDS[o.id] || [] })); // M, F, Other: a tie goes to the first
 export function parseSex(text) {
-  const t = words(text);
-  if (t.some(w => SKIP_WORDS.indexOf(w) >= 0) || hasPhrase(text, SKIP_PHRASES) || hasPhrase(text, DONT_KNOW)) return null;
-  const hit = Object.keys(SEX_WORDS).find(k => t.some(w => SEX_WORDS[k].indexOf(w) >= 0));
-  return hit || undefined;
+  if (isSkip(text, words(text))) return null;
+  const m = matchCard(text, sexCards());
+  return m ? m.id : undefined;
 }
+export function sexLabel(p) { const o = SEX_OPTIONS.find(x => x.id === (p && p.sex)); return o ? o.short : ''; } // 'M' | 'F' | 'Other' | ''
+export function ageLabel(p) { const a = AGE_BANDS.find(b => b.id === (p && p.age)); return a ? a.label : ''; }
 export function ageSexLabel(p) {
   const a = AGE_BANDS.find(b => b.id === (p && p.age)), s = SEX_OPTIONS.find(o => o.id === (p && p.sex));
   return [a && a.label, s && s.short].filter(Boolean).join(' \u00b7 ');
@@ -295,37 +382,58 @@ export function guardLlmOutput(raw, ctx) {
   const bankIds = approvedIds.filter(id => wanted.has(id));
   return { ok: true, complaints, answered, bankIds, invented, dropped };
 }
-// Bank ids in bank order, answered ones skipped, invented ones tagged and last, max 6 in total.
-export function buildQuestionPlan(bank, guarded, max) {
+// ---- Topics: the initial complaint decides which bank topics are asked. Nothing else is ever asked from the bank. ----
+const LATIN_WORD = /^[a-z]+$/;
+function topicHit(tokens, kws) {
+  return kws.some(k => k.indexOf(' ') >= 0 ? phraseIn(tokens, k) >= 0 : LATIN_WORD.test(k) ? tokens.indexOf(k) >= 0 : tokens.some(w => w.indexOf(k) === 0));
+}
+// Bank topics (in bank order) whose keywords appear in the complaint. [] when none is recognised (then only "General" questions are asked).
+export function detectTopics(complaintText, bank) {
+  const t = words(Array.isArray(complaintText) ? complaintText.join(' ') : complaintText), order = [];
+  (bank || BANK_SEED).forEach(q => { if (q.topic && order.indexOf(q.topic) < 0) order.push(q.topic); });
+  return order.filter(topic => TOPIC_KEYWORDS[topic] && topicHit(t, TOPIC_KEYWORDS[topic]));
+}
+export function detectTopic(text) { const t = detectTopics(text); return t.length === 1 ? t[0] : null; }
+const asTopics = topics => Array.isArray(topics) ? topics : topics ? [topics] : [];
+// Approved questions that may be asked for these topics ("General" when no topic was detected).
+export function topicPool(bank, topics) {
+  const ts = asTopics(topics), want = ts.length ? ts : ['General'];
+  return (bank || []).filter(q => q.status === 'approved' && want.indexOf(q.topic) >= 0);
+}
+// Bank order inside each topic; with several topics the topics take turns (f1, s1, f2, s2 ...) so every one is asked about.
+function interleave(qs, topics) {
+  const ts = asTopics(topics), order = ts.length ? ts : ['General'], groups = order.map(t => qs.filter(q => q.topic === t)), out = [];
+  for (let i = 0; groups.some(g => i < g.length); i++) groups.forEach(g => { if (i < g.length) out.push(g[i]); });
+  return out;
+}
+export const openPlanItem = () => ({ id: OPEN_QUESTION.id, bankId: null, text: OPEN_QUESTION.text, simple: OPEN_QUESTION.simple, label: OPEN_QUESTION.label, tag: null, source: 'open', kind: 'open' });
+// The open question is always the last thing asked.
+export const withOpenQuestion = plan => (plan || []).filter(p => p.source !== 'open').concat([openPlanItem()]);
+// Bank ids of the detected topics only, answered ones skipped, invented ones tagged and last, max 6 (the open question is added after).
+// topics undefined = no topic filter (older callers); topics [] = General only.
+export function buildQuestionPlan(bank, guarded, max, topics) {
   const limit = max || ERROR_POLICY.maxQuestions;
-  const answered = new Set((guarded.answered || []).map(a => a.bankId));
-  let ids = (guarded.bankIds || []).filter(id => !answered.has(id));
+  const answered = new Set((guarded.answered || []).map(a => a.bankId)), filter = topics !== undefined;
+  const pool = filter ? new Set(topicPool(bank, topics).map(q => q.id)) : null;
+  const ids = (guarded.bankIds || []).filter(id => !answered.has(id) && (!pool || pool.has(id)));
   const invented = guarded.invented || [];
-  if (!ids.length && !invented.length) {
-    const fb = fallbackPlan(bank, Array.from(answered), limit);
-    return fb;
-  }
-  const items = bank.filter(q => ids.indexOf(q.id) >= 0).map(planItem);
+  if (!ids.length && !invented.length) return fallbackPlan(bank, Array.from(answered), limit, filter ? topics : undefined);
+  let qs = bank.filter(q => ids.indexOf(q.id) >= 0);
+  if (filter) qs = interleave(qs, topics);
+  const items = qs.map(planItem);
   invented.forEach((q, i) => items.push({ id: 'ai' + (i + 1), bankId: null, text: q.text, tag: 'AI-suggested', source: 'ai', kind: 'open' }));
   return items.slice(0, limit);
 }
-// Which question-bank topic does the complaint mention? (keywords only; null if unclear)
-const TOPIC_WORDS = { Fever: ['bukhar', 'fever', 'jwar', 'taap', 'jwaram', 'jwor', 'बुखार', 'ताप', 'జ్వరం', 'জ্বর'],
-  'Stomach pain': ['pet', 'stomach', 'potty', 'ulti', 'पेट', 'पोट', 'కడుపు', 'পেট'] };
-export function detectTopic(text) {
-  const t = words(text), hit = Object.keys(TOPIC_WORDS).filter(k => t.some(w => TOPIC_WORDS[k].indexOf(w) >= 0));
-  return hit.length === 1 ? hit[0] : null;
-}
-export function fallbackPlan(bank, answeredIds, max, topic) {
+export function fallbackPlan(bank, answeredIds, max, topics) {
   const done = new Set(answeredIds || []);
-  let pool = bank.filter(q => q.status === 'approved' && !done.has(q.id));
-  if (topic && pool.some(q => q.topic === topic)) pool = pool.filter(q => q.topic === topic);
-  return pool.slice(0, max || ERROR_POLICY.maxQuestions).map(planItem);
+  const pool = topicPool(bank, topics).filter(q => !done.has(q.id));
+  return interleave(pool, topics).slice(0, max || ERROR_POLICY.maxQuestions).map(planItem);
 }
 // No-LLM extraction: bank questions the complaint already answers. Every quote is an exact substring of the text.
 const DUR_RE = /\b(?:ek|do|teen|char|chaar|paanch|panch|chhe|saat|aath|nau|das|\d+)\s+(?:din|dino|hafte|hafta|mahine|mahina)\s+se\b/i;
-export function keywordAnswers(text, bank) {
-  const src = String(text || ''), out = [], ids = new Set((bank || []).filter(q => q.status === 'approved').map(q => q.id));
+export function keywordAnswers(text, bank, onlyTopics) { // onlyTopics (array): answer only questions of those topics (the patient flow always passes it)
+  const src = String(text || ''), out = [], topics = detectTopics(src, bank), allowed = onlyTopics ? new Set(topicPool(bank, onlyTopics).map(q => q.id)) : null;
+  const ids = new Set((bank || []).filter(q => q.status === 'approved' && (!allowed || allowed.has(q.id))).map(q => q.id));
   const add = (bankId, status, re) => {
     if (!ids.has(bankId) || out.some(o => o.bankId === bankId)) return;
     const m = src.match(re); if (!m) return;
@@ -334,7 +442,7 @@ export function keywordAnswers(text, bank) {
   // "khoon nahi" = no blood. Not when it is the red-flag phrase "khoon nahi ruk raha / band nahi".
   add('s5', 'denied', /\bkhoon\s+(?:nahi|nahin|nhi)(?:\s+aaya)?(?!\s+(?:ruk|ruka|band|beh|bah))/i);
   add('s5', 'denied', /खून\s+नहीं(?:\s+आया)?(?!\s+(?:रुक|बंद))/);
-  const topic = detectTopic(src);
+  const topic = topics.length === 1 ? topics[0] : null;
   if (topic === 'Stomach pain') add('s2', 'said', DUR_RE);
   if (topic === 'Fever') add('f1', 'said', DUR_RE);
   add('f2', 'said', /\bkabhi\s+aata(?:\s+hai)?[\s,-]+(?:kabhi\s+)?jaata(?:\s+hai)?/i);
@@ -506,7 +614,7 @@ export function canReleasePrescription(rec) {
 // =====================================================================
 // DOCTOR SETUP: add a question by voice, approve proposed
 // =====================================================================
-const TOPIC_ALIAS = { fever: 'Fever', bukhar: 'Fever', jwar: 'Fever', 'stomach pain': 'Stomach pain', 'pet dard': 'Stomach pain', 'pet mein dard': 'Stomach pain', stomach: 'Stomach pain', pet: 'Stomach pain' };
+const TOPIC_ALIAS = { fever: 'Fever', bukhar: 'Fever', jwar: 'Fever', 'stomach pain': 'Stomach pain', 'pet dard': 'Stomach pain', 'pet mein dard': 'Stomach pain', stomach: 'Stomach pain', pet: 'Stomach pain', chest: 'Chest / breathing', 'chest pain': 'Chest / breathing', seena: 'Chest / breathing', seene: 'Chest / breathing', 'seene mein dard': 'Chest / breathing', dil: 'Chest / breathing', heart: 'Chest / breathing', saans: 'Chest / breathing', breathing: 'Chest / breathing' };
 const ASK_RE = /^(.+?)\s+(?:mein|me|main|ke liye|ke saath|ke sath)\s+(.+?)\s+(?:bhi\s+)?(?:poochho|puchho|pucho|poochiye|puchiye|poochna|puchna|pooch|puch|ask)\s*$/;
 const ASK_EN = /^(?:please\s+)?ask\s+(?:about\s+)?(.+?)\s+(?:in|for|under)\s+(.+?)\s*$/;
 export function parseDoctorQuestion(utterance) {
@@ -534,12 +642,12 @@ export function rejectProposed(bank, id) { return bank.filter(q => !(q.id === id
 // VIEWS: doctor queue + summary, nurse alerts
 // =====================================================================
 // Order is by token, always. waitingMin is for display only and is never used to sort.
-export function buildDoctorQueue(patients, now) {
+export function buildDoctorQueue(patients, now, rx) {
   return (patients || []).filter(p => p.submitted).slice().sort((a, b) => a.token - b.token)
-    .map(p => ({ id: p.id, token: p.token, flagged: !!(p.flags && p.flags.length), seen: !!p.seen, ageSex: ageSexLabel(p), waitingMin: waitingMinutes(p.submittedAt, now) }));
+    .map(p => ({ id: p.id, token: p.token, flagged: !!(p.flags && p.flags.length), seen: !!p.seen, ageSex: ageSexLabel(p), age: ageLabel(p), sex: sexLabel(p), rxReleased: !!(rx && rx[String(p.token)] && canReleasePrescription(rx[String(p.token)]).ok), waitingMin: waitingMinutes(p.submittedAt, now) }));
 }
 function transcriptText(p) { return (p.transcript || []).map(t => (t && t.text != null ? t.text : t)).join('\n'); }
-const CHIPS = { denied: 'Denied', dont_know: "Don't know", not_asked: 'Not asked' }; // a plain answer (said) needs no label
+const CHIPS = { denied: 'Denied', dont_know: "Don't know", not_asked: 'Not asked', none: 'None' }; // a plain answer (said) needs no label
 export function buildSummary(patient, bank) {
   const tx = transcriptText(patient), answers = patient.answers || {}, plan = patient.plan || [];
   const planIds = new Set(plan.map(p => p.id)), inc = patient.incorrect || {};
@@ -549,17 +657,18 @@ export function buildSummary(patient, bank) {
     const quoteOk = quote ? verifyQuote(quote, tx) : null;
     const medCheck = quote ? medicineNeedsCheck(quote).length > 0 : false;
     const needsCheck = (quote && !quoteOk) || medCheck || false;
-    const cleaned = quote ? answerLine(cleanAnswer(qtext, quote, patient.lang || 'hi'), 'en') : '';
+    const cleaned = status === 'none' ? 'none' : quote && !(extra && extra.source === 'open') ?  answerLine(cleanAnswer(qtext, quote, patient.lang || 'hi'), 'en') : '';
     return { key, question, status, chip: CHIPS[status] || '', answer: quote, quote, quoteOk, cleaned, needsCheck, badge: needsCheck ? 'Needs check' : '', incorrect: !!inc[key], ...extra };
   };
   const lines = [];
   (bank || []).forEach(q => {
     if (answers[q.id] || planIds.has(q.id)) lines.push(mk(q.id, baseText(q), answers[q.id], { source: 'bank', aiTag: '' }, questionText(q, patient.lang || 'hi', patient.who)));
   });
+  plan.filter(p => p.source === 'open').forEach(p => lines.push(mk(p.id, OPEN_ROW_LABEL, answers[p.id], { source: 'open', aiTag: '' }, questionText(p, patient.lang || 'hi', patient.who)))); // the open question: its own row, exact quote
   plan.filter(p => p.tag === 'AI-suggested' || p.source === 'ai').forEach(p => lines.push(mk(p.id, typeof p.text === 'string' ? p.text : baseText(p), answers[p.id], { source: 'ai', aiTag: 'not from your list' }, typeof p.text === 'string' ? p.text : questionText(p, patient.lang || 'hi', patient.who))));
   const gaps = { notAsked: lines.filter(l => l.status === 'not_asked').map(l => l.key), dontKnow: lines.filter(l => l.status === 'dont_know').map(l => l.key),
     needsCheck: lines.filter(l => l.needsCheck).map(l => l.key) };
-  return { token: patient.token, ageSex: ageSexLabel(patient), asked: (patient.savedForDoctor || []).slice(), complaints: (patient.complaints || []).slice(), gaps, lines };
+  return { token: patient.token, ageSex: ageSexLabel(patient), age: ageLabel(patient), sex: sexLabel(patient), asked: (patient.savedForDoctor || []).slice(), complaints: (patient.complaints || []).slice(), gaps, lines };
 }
 export function markLineIncorrect(patient, key) {
   const inc = { ...(patient.incorrect || {}) };
@@ -586,7 +695,7 @@ export function buildNurseAlerts(patients, log, now) {
       return { patientId: p.id, token: p.token, quote: p.flags[0].quote, quotes: p.flags.map(f => f.quote), label: p.flags[0].label,
         matched, matchedText: matched.length ? 'Matched: ' + matched.join(' + ') : '',
         unsure: p.flags.every(f => !!f.unsure), // every hit came through an unsure marker: still alerts, only tagged
-        ageSex: ageSexLabel(p), waitingMin: waitingMinutes(p.submittedAt, now),
+        ageSex: ageSexLabel(p), age: ageLabel(p), sex: sexLabel(p), waitingMin: waitingMinutes(p.submittedAt, now),
         consistencyNote: consistencyNote(p, p.flags[0]), actions: NURSE_ACTIONS.slice(), actionInfo: NURSE_ACTIONS.map(id => ({ id, ...NURSE_ACTION_INFO[id] })) };
     });
 }
@@ -688,17 +797,35 @@ export function isLanguageMismatch(chosen, text) {
   if (!d.lang || d.lang === chosen || d.lang === 'en') return null;
   return d.confidence >= 0.8 && d.score >= 2 || (d.confidence === 1 && d.score >= 3) ? d.lang : null;
 }
+const languageCards = () => LANGS.map(l => ({ id: l.code, labels: [l.name, l.native], synonyms: l.aliases.concat(LANG_SYNONYMS[l.code] || []) }));
 export function parseLanguageChoice(text) {
-  const t = String(text || '').toLowerCase();
+  const m = matchCard(text, languageCards());
+  if (m) return m.id;
+  const t = String(text || '').toLowerCase(); // "hindimein", "हिंदीमें": the name inside a longer word
   const l = LANGS.find(x => x.aliases.some(a => t.indexOf(a.toLowerCase()) >= 0));
   return l ? l.code : null;
 }
+// No card matched but they just started talking: pick the language they are speaking (needs real evidence, not one common word).
+export function languageFromSpeech(text) { const d = detectLanguage(text); return d.lang && d.score >= 2 ? d.lang : null; }
+const whoCards = () => [{ id: 'family', labels: LANGS.map(l => (STR[l.code] || {}).whoFamily), synonyms: WHO_SYNONYMS.family }, { id: 'self', labels: LANGS.map(l => (STR[l.code] || {}).whoSelf), synonyms: WHO_SYNONYMS.self }]; // family first: "main papa ke liye bol raha hoon" is family
+export function parseWho(text, lang) { const m = matchCard(text, whoCards(), lang); return m ? m.id : null; }
+let YN_CARDS = null;
+const yesNoCards = () => YN_CARDS || (YN_CARDS = [
+  { id: 'yes', labels: Object.keys(YNK).map(k => YNK[k][0]), synonyms: YES_WORDS, noTokens: true },
+  { id: 'no', labels: Object.keys(YNK).map(k => YNK[k][1]), synonyms: NO_WORDS.concat(['nai', 'nahee']), noTokens: true },
+  { id: 'dont_know', labels: Object.keys(YNK).map(k => YNK[k][2]), synonyms: DONT_KNOW, noTokens: true }]);
 export function interpretAnswer(text) {
   const t = words(text);
   if (hasPhrase(text, NOT_UNDERSTOOD)) return { kind: 'not_understood' };
   if (hasPhrase(text, DIAGNOSIS_REQUESTS)) return { kind: 'diagnosis_request' };
   if (hasPhrase(text, DONT_KNOW)) return { kind: 'dont_know' };
   if (t.length <= 2 && t.length > 0 && NO_WORDS.indexOf(t[0]) >= 0) return { kind: 'denied' };
+  if (t.length > 0 && t.length <= 3) { // a short reply is a card press said aloud: tolerate mishearing ("nahin", "pata nahee")
+    const dk = matchCard(text, yesNoCards().slice(2)); // "pata nahee" is a don't-know, not a no
+    if (dk) return { kind: 'dont_know' };
+    const m = matchCard(text, yesNoCards().slice(0, 2));
+    if (m && !m.ambiguous && m.id === 'no' && t.length <= 2) return { kind: 'denied' };
+  }
   return { kind: 'said' };
 }
 // ---- Natural-speech helpers: a noise-only utterance is not an answer; a choice is matched by synonyms, never by the button's exact words. ----
@@ -707,18 +834,12 @@ export function isNoiseOnly(text) { const t = words(text); return t.length > 0 &
 export function matchChoice(question, text) {
   const opts = (question && question.options) || [];
   if (!opts.length) return null;
-  const t = words(text), syn = (CHOICE_SYNONYMS[question.id] || {});
-  const score = o => {
-    const own = (syn[o.id] || []).concat(Object.keys(o.label || {}).map(k => o.label[k]).filter(Boolean));
-    let best = 0;
-    own.forEach(p => { const ph = words(p).join(' '); if (ph && phraseIn(t, ph) >= 0) best = Math.max(best, ph.split(' ').length + ph.length / 100); });
-    return best;
-  };
-  const sc = opts.map(o => ({ id: o.id, s: score(o) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s);
-  return sc.length && (sc.length === 1 || sc[0].s > sc[1].s) ? sc[0].id : null;
+  const syn = (CHOICE_SYNONYMS[question.id] || {});
+  const m = matchCard(text, opts.map(o => ({ id: o.id, labels: o.label, synonyms: syn[o.id] || [] })));
+  return m && !m.ambiguous ? m.id : null;
 }
 const YES_EXTRA = ['sab', 'sabhi', 'correct', 'right', 'perfect', 'done', 'sure', 'pakka', 'ekdum', 'bhej', 'bhejo', 'submit', 'kar', 'karo', 'kijiye', 'dijiye', 'send', 'सब'];
-const NO_EXTRA = ['na', 'mat', 'dont', 'galat', 'ghalat', 'wrong', 'incorrect', 'gadbad'];
+const NO_EXTRA = ['na', 'mat', 'dont', 'galat', 'ghalat', 'wrong', 'incorrect', 'gadbad', 'नका', 'వద్దు'];
 // 'yes' | 'no' | null for a natural reply ("haan theek hai", "sab sahi", "nahi galat hai"). Any negation wins.
 export function yesNoIntent(text, extraYes, extraNo) {
   const t = words(text);
@@ -739,7 +860,33 @@ export function interpretReadbackReply(text) {
     if (!rest || words(rest).every(w => neutral(w) || yes(w) || NO_WORDS.indexOf(w) >= 0)) return { kind: 'deny' }; // "nahi", "nahi theek hai"
     return { kind: 'correct', replacement: rest };
   }
+  const m = t.length <= 5 ? matchCard(text, readbackCards()) : null; // "Badlo", "होय, बरोबर आहे", "sahee hai": the key's own words, or close to them
+  if (m && !m.ambiguous) return { kind: m.id === 'confirm' ? 'confirm' : 'deny' };
   return { kind: 'unclear' };
+}
+const readbackCards = () => [
+  { id: 'confirm', labels: LANGS.map(l => (STR[l.code] || {}).rbConfirm), synonyms: READBACK_SYNONYMS.confirm },
+  { id: 'change', labels: LANGS.map(l => (STR[l.code] || {}).rbChange), synonyms: READBACK_SYNONYMS.change }];
+const submitCards = () => [
+  { id: 'submit', labels: LANGS.map(l => (STR[l.code] || {}).submit), synonyms: SUBMIT_SYNONYMS.submit },
+  { id: 'dont', labels: LANGS.map(l => (STR[l.code] || {}).dontSubmit), synonyms: SUBMIT_SYNONYMS.dont }];
+const eraseCards = () => [
+  { id: 'yes', labels: Object.keys(YNK).map(k => YNK[k][0]), synonyms: ERASE_SYNONYMS.yes, noTokens: true },
+  { id: 'no', labels: Object.keys(YNK).map(k => YNK[k][1]), synonyms: ERASE_SYNONYMS.no, noTokens: true }];
+// The submit and erase keys, spoken. Any "no" signal wins, so a half-heard answer never sends or deletes anything.
+function cardIntent(text, cards, yesId, extraYes, extraNo) {
+  const v = yesNoIntent(text, extraYes, extraNo);
+  if (v === 'no') return 'no';
+  const m = matchCard(text, cards);
+  const c = m && !m.ambiguous ? (m.id === yesId ? 'yes' : 'no') : null;
+  return c === 'no' ? 'no' : v || c;
+}
+export const submitIntent = text => cardIntent(text, submitCards(), 'submit', ['bhejo'], ['delete']);
+export const eraseIntent = text => cardIntent(text, eraseCards(), 'yes', ['delete', 'mita', 'mitao', 'mita do'], []);
+// Rows of the read-back are keys too: saying a row's label picks it.
+export function matchRow(text, entries, lang) {
+  const m = matchCard(text, (entries || []).map(e => ({ id: e.key, labels: [e.label], noTokens: true })), lang);
+  return m && !m.ambiguous ? m.id : null;
 }
 // ---- Clean answers: the patient's own words, minus yes/no/filler/repeats/words already in the question. Never adds a word. ----
 export function questionLabel(q, lang, who) {
@@ -789,7 +936,7 @@ export function answerLine(clean, lang) {
 export function readbackRows(entries, lang) {
   return (entries || []).map(e => {
     if (e.status === 'not_asked' || (!e.quote && !e.complaint)) return { key: e.key, label: e.label, line: '', skipped: true };
-    const line = e.complaint ? e.quote : (answerLine(cleanAnswer(e.qtext || '', e.quote, lang), lang) || e.quote);
+    const line = e.complaint ? e.quote : e.status === 'none' ? frame(lang).none : e.asSaid ? e.quote : (answerLine(cleanAnswer(e.qtext || '', e.quote, lang), lang) || e.quote);
     return { key: e.key, label: e.label, line, skipped: false };
   });
 }
@@ -804,12 +951,10 @@ export function buildReadback(entries, lang, who) {
 // =====================================================================
 const DURATION_WORDS = ['din', 'dino', 'hafte', 'hafta', 'mahine', 'mahina', 'ghante', 'ghanta', 'saal', 'day', 'days', 'week', 'weeks', 'month', 'months', 'hour', 'hours', 'year', 'दिन', 'आठवडे', 'महिने', 'दिवस'];
 const STOP = ['se', 'ko', 'ka', 'ki', 'ke', 'hai', 'ho', 'the', 'a', 'is', 'and'];
-const FAMILY_WORDS = ['parivaar', 'parivar', 'family', 'papa', 'mummy', 'maa', 'pitaji', 'beta', 'bhai', 'behen', 'dadi', 'dada', 'पापा', 'परिवार', 'कुटुंब', 'కుటుంబ', 'পরিবার'];
-const SELF_WORDS = ['patient', 'main', 'mai', 'mein', 'khud', 'myself', 'self', 'me', 'मैं', 'मी', 'నేను', 'ఆমি', 'আমি'];
 
 export function initPatientState(o) {
   return { id: o.id, token: null, step: 'language', lang: null, who: null, transcript: [], complaintText: [], complaints: [], answers: {}, plan: [], idx: 0,
-    failCount: 0, noAnswerCount: 0, textbox: false, flags: [], pending: null, langDismissed: false, savedForDoctor: [], submitted: false, incorrect: {}, readbackEntries: [],
+    failCount: 0, noAnswerCount: 0, textbox: false, topics: [], flags: [], pending: null, langDismissed: false, savedForDoctor: [], submitted: false, incorrect: {}, readbackEntries: [],
     age: null, sex: null, submittedAt: null, reaskKey: null, phase: 'idle', optFails: 0, waitTap: false };
 }
 export function stepListens(st) { return ['language', 'who', 'age', 'sex', 'complaint', 'questions', 'readback', 'pickrow', 'reask', 'submit', 'confirm_delete'].indexOf(st.step) >= 0; }
@@ -834,10 +979,10 @@ function readbackEntries(st, bank) {
     const a = st.answers[q.id];
     if (!a) return;
     if (a.status === 'not_asked' || !a.quote) { e.push({ key: q.id, label: questionLabel(q, lang, who), qtext: questionText(q, lang, who), status: 'not_asked' }); return; }
-    e.push({ key: q.id, label: questionLabel(q, lang, who), qtext: questionText(q, lang, who), quote: a.quote, status: a.status });
+    e.push({ key: q.id, label: questionLabel(q, lang, who), qtext: questionText(q, lang, who), quote: a.quote, status: a.status, ...(q.source === 'open' ? { asSaid: true } : {}) });
   };
   (bank || []).forEach(add);
-  st.plan.filter(p => p.source === 'ai').forEach(add);
+  st.plan.filter(p => p.source === 'ai' || p.source === 'open').forEach(add);
   return e;
 }
 function readbackFx(st) {
@@ -893,17 +1038,33 @@ function pickCorrectionTarget(entries, replacement) {
   });
   return best;
 }
+// "nahi", "bas", "kuch nahi" at the open question mean there is nothing else: the row shows "none" (the quote is still kept).
+export function isNoneAnswer(text) {
+  const t = words(text);
+  return t.length > 0 && t.every(w => NONE_WORDS.indexOf(w) >= 0 || NEUTRAL_WORDS.indexOf(w) >= 0) && t.some(w => NONE_WORDS.indexOf(w) >= 0 && w !== 'aur' && w !== 'koi' && w !== 'kuch' && w !== 'hi');
+}
+function answerStatus(q, text, it) {
+  if (q && q.source === 'open' && isNoneAnswer(text)) return 'none';
+  return it.kind === 'dont_know' ? 'dont_know' : it.kind === 'denied' && !(q && q.source === 'open') ? 'denied' : 'said';
+}
+const atOpenQuestion = st => (st.step === 'questions' && st.plan[st.idx] && st.plan[st.idx].source === 'open') || (st.step === 'reask' && st.reaskKey === OPEN_QUESTION.id);
+function startReask(st, fx, ctx, key) { // one read-back row is asked again (a tap on the row, or its label spoken)
+  const q = key === 'complaint' ? null : findQuestion(st, ctx.bank, key);
+  if (key !== 'complaint' && !q) return false;
+  st.step = 'reask'; st.reaskKey = key; st.noAnswerCount = 0;
+  if (!q) fx.push(sp(complaintPrompt(st), { kind: 'complaint', reask: true })); else askQ(st, fx, q, false, { reask: true });
+  return true;
+}
 function handleContent(st, fx, text, ctx) {
   const it = interpretAnswer(text);
   if (st.step === 'language') {
-    const l = parseLanguageChoice(text);
+    const l = parseLanguageChoice(text) || languageFromSpeech(text); // a name on a card, or they simply started talking in a language
     if (l) { st.lang = l; st.step = 'who'; fx.push(sp(say(st, 'whoPrompt'), { kind: 'who' })); }
     else fx.push(sp(STR.hi.langPrompt, { kind: 'language' }));
     return;
   }
   if (st.step === 'who') {
-    const t = words(text);
-    const who = t.some(w => FAMILY_WORDS.indexOf(w) >= 0) ? 'family' : t.some(w => SELF_WORDS.indexOf(w) >= 0) ? 'self' : null;
+    const who = parseWho(text, st.lang);
     if (who) { st.who = who; toAge(st, fx); }
     else fx.push(sp(say(st, 'whoPrompt'), { kind: 'who' }));
     return;
@@ -922,16 +1083,16 @@ function handleContent(st, fx, text, ctx) {
     if (it.kind === 'not_understood') { fx.push(sp(say(st, 'simplerLead') + ' ' + complaintPrompt(st), { kind: 'complaint', simpler: true })); return; }
     if (it.kind === 'diagnosis_request') { st.savedForDoctor.push(text); fx.push(note(say(st, 'deflect'), 'deflect')); fx.push(sp(complaintPrompt(st), { kind: 'complaint' })); return; }
     st.complaintText.push(text); st.step = 'thinking';
-    fx.push({ type: 'llm', request: buildLlmRequest({ patientId: st.id, transcript: st.transcript.map(t => t.text).join('\n'), bank: ctx.bank, lang: st.lang }) });
+    st.topics = detectTopics(st.complaintText, ctx.bank); // only these topics' questions are asked (the LLM is shown only them)
+    fx.push({ type: 'llm', request: buildLlmRequest({ patientId: st.id, transcript: st.transcript.map(t => t.text).join('\n'), bank: topicPool(ctx.bank, st.topics), lang: st.lang }) });
     return;
   }
   if (st.step === 'questions') {
     const q = st.plan[st.idx];
     if (it.kind === 'not_understood') { askCurrent(st, fx, true); return; }
     if (it.kind === 'diagnosis_request') { st.savedForDoctor.push(text); fx.push(note(say(st, 'deflect'), 'deflect')); askCurrent(st, fx); return; }
-    const status = it.kind === 'dont_know' ? 'dont_know' : it.kind === 'denied' ? 'denied' : 'said';
     const choice = questionKind(q) === 'choice' ? matchChoice(q, text) : null; // no match is fine: the words are kept as said
-    st.answers[q.id] = { status, text, quote: text, quoteOk: true, tag: q.tag, source: 'ask', ...(choice ? { choice } : {}) };
+    st.answers[q.id] = { status: answerStatus(q, text, it), text, quote: text, quoteOk: true, tag: q.tag, source: 'ask', ...(choice ? { choice } : {}) };
     nextQuestion(st, fx, ctx); return;
   }
   if (st.step === 'reask') { // one row is being asked again after "Badlo" + a tap
@@ -940,11 +1101,12 @@ function handleContent(st, fx, text, ctx) {
     if (st.reaskKey === 'complaint') st.complaintText[0] = text;
     else {
       const q = findQuestion(st, ctx.bank, st.reaskKey);
-      st.answers[q.id] = { status: it.kind === 'dont_know' ? 'dont_know' : it.kind === 'denied' ? 'denied' : 'said', text, quote: text, quoteOk: true, tag: q.tag, source: 'correction' };
+      st.answers[q.id] = { status: answerStatus(q, text, it), text, quote: text, quoteOk: true, tag: q.tag, source: 'correction' };
     }
     backToReadback(st, fx, ctx); return;
   }
   if (st.step === 'readback' || st.step === 'pickrow') {
+    if (st.step === 'pickrow') { const key = matchRow(text, st.readbackEntries, st.lang); if (key && startReask(st, fx, ctx, key)) return; } // the row's own label, spoken
     const r = interpretReadbackReply(text);
     if (r.kind === 'confirm') { toSubmit(st, fx); return; }
     if (r.kind === 'deny' && st.step === 'readback') { st.step = 'pickrow'; fx.push(sp(say(st, 'pickRow'), { kind: 'pickrow', rows: readbackRows(st.readbackEntries, st.lang) })); return; }
@@ -960,14 +1122,14 @@ function handleContent(st, fx, text, ctx) {
     return;
   }
   if (st.step === 'submit') {
-    const v = yesNoIntent(text, ['bhejo'], ['delete']);
+    const v = submitIntent(text);
     if (v === 'no') return confirmDelete(st, fx); // a spoken "nahi" never deletes by itself
     if (v === 'yes') return finish(st, fx, 'SUBMIT', ctx);
     fx.push(sp(say(st, 'submitPrompt'), { kind: 'submit' }));
     return;
   }
   if (st.step === 'confirm_delete') {
-    const v = yesNoIntent(text, ['delete', 'mita', 'mitao', 'mita do'], []);
+    const v = eraseIntent(text);
     if (v === 'no') return toSubmit(st, fx);
     if (v === 'yes') return finish(st, fx, 'DISCARD', ctx);
     fx.push(sp(say(st, 'eraseConfirm'), { kind: 'eraseConfirm' }));
@@ -984,11 +1146,11 @@ function finish(st, fx, kind, ctx) {
 }
 function applyKeywordFallback(st, fx, ctx) {
   const tx = st.transcript.map(t => t.text).join('\n');
-  const got = keywordAnswers(tx, ctx.bank);
+  const topics = st.topics || [], got = keywordAnswers(st.complaintText.join(' '), ctx.bank, topics);
   got.forEach(a => { st.answers[a.bankId] = { status: a.status, text: a.quote, quote: a.quote, quoteOk: a.quoteOk, source: 'keyword' }; });
-  applyPlan(st, fallbackPlan(ctx.bank, got.map(a => a.bankId), null, detectTopic(tx)), fx, ctx);
+  applyPlan(st, fallbackPlan(ctx.bank, got.map(a => a.bankId), null, topics), fx, ctx);
 }
-function applyPlan(st, plan, fx, ctx) { st.plan = plan; startQuestions(st, fx, ctx); }
+function applyPlan(st, plan, fx, ctx) { st.plan = withOpenQuestion(plan); startQuestions(st, fx, ctx); }
 
 export function patientReduce(state, ev, ctx) {
   ctx = ctx || {};
@@ -1008,10 +1170,7 @@ export function patientReduce(state, ev, ctx) {
     case 'READBACK_CONFIRM': if (st.step === 'readback' || st.step === 'pickrow') toSubmit(st, fx); break;
     case 'ROW_PICKED': {
       if (st.step !== 'pickrow' && st.step !== 'readback') break;
-      const q = ev.key === 'complaint' ? null : findQuestion(st, ctx.bank, ev.key);
-      if (ev.key !== 'complaint' && !q) break;
-      st.step = 'reask'; st.reaskKey = ev.key; st.noAnswerCount = 0;
-      if (!q) fx.push(sp(complaintPrompt(st), { kind: 'complaint', reask: true })); else askQ(st, fx, q, false, { reask: true });
+      startReask(st, fx, ctx, ev.key);
       break;
     }
     case 'RESTART': { const keep = st.demo; Object.assign(st, initPatientState({ id: st.id }), keep ? { demo: true } : {}); fx.push(sp(STR.hi.langPrompt, { kind: 'language' })); break; }
@@ -1044,7 +1203,7 @@ export function patientReduce(state, ev, ctx) {
       let quality = ev.type === 'TEXT_ENTERED' ? (text ? 'ok' : 'silence') : classifyTranscript({ text, confidence: ev.confidence, multipleSpeakers: ev.multipleSpeakers });
       // Natural speech scores lower: a real sentence at a question is kept (the read-back is the safety net). Fillers alone are not an answer.
       if (quality === 'low_confidence' && (st.step === 'questions' || st.step === 'reask') && words(text).length >= 2) quality = 'ok';
-      if (quality === 'ok' && ['complaint', 'questions', 'reask'].indexOf(st.step) >= 0 && isNoiseOnly(text)) quality = 'noise';
+      if (quality === 'ok' && ['complaint', 'questions', 'reask'].indexOf(st.step) >= 0 && isNoiseOnly(text) && !(atOpenQuestion(st) && isNoneAnswer(text))) quality = 'noise'; // "bas" is noise, except as the answer to the open question
       if (quality !== 'ok') { if (st.step !== 'thinking' && st.step !== 'done') failTry(st, fx); break; }
       st.failCount = 0; st.transcript.push({ text, at: ev.at || 0, engine: ev.engine || '' });
       if (st.step === 'thinking' || st.step === 'done' || st.step === 'discarded') break;
@@ -1068,8 +1227,9 @@ export function patientReduce(state, ev, ctx) {
       const g = guardLlmOutput(ev.raw, { bank: ctx.bank, transcript: st.transcript.map(t => t.text).join('\n') });
       if (!g.ok) { applyKeywordFallback(st, fx, ctx); break; }
       st.complaints = g.complaints;
-      g.answered.forEach(a => { st.answers[a.bankId] = { status: a.status, text: a.quote, quote: a.quote, quoteOk: a.quoteOk, source: 'llm' }; });
-      applyPlan(st, buildQuestionPlan(ctx.bank, g), fx, ctx); // note: g carries no flags; code flags stay as they are
+      const pool = new Set(topicPool(ctx.bank, st.topics).map(q => q.id)); // answers for other topics are never recorded
+      g.answered.filter(a => pool.has(a.bankId)).forEach(a => { st.answers[a.bankId] = { status: a.status, text: a.quote, quote: a.quote, quoteOk: a.quoteOk, source: 'llm' }; });
+      applyPlan(st, buildQuestionPlan(ctx.bank, g, null, st.topics || []), fx, ctx); // note: g carries no flags; code flags stay as they are
       break;
     }
     case 'LLM_FAILED': if (st.step === 'thinking') applyKeywordFallback(st, fx, ctx); break;

@@ -8,8 +8,8 @@ const add = (lang, text) => { if (!text || /\{\w+\}/.test(text)) return; const k
 LANGS.forEach(({ code }) => {
   SPOKEN_KEYS.forEach(k => add(code, (STR[code] || {})[k]));
   for (let n = 1; n <= 20; n++) add(code, fmt((STR[code] || {}).token || '', { n })); // "Aapka token 3 hai."
-  for (let n = 1; n <= 6; n++) add(code, fmt((STR[code] || {}).questionsLeft || '', { n })); // "Bas 4 sawaal aur."
-  BANK_SEED.forEach(q => {
+  for (let n = 1; n <= 7; n++) add(code, fmt((STR[code] || {}).questionsLeft || '', { n })); // "Bas 4 sawaal aur." (up to 6 topic questions + the open one)
+  BANK_SEED.concat([OPEN_QUESTION]).forEach(q => { // the bank (incl. Chest / breathing) and the open question
     ['self', 'family'].forEach(who => add(code, questionText(q, code, who)));
     if (q.simple && q.simple[code]) add(code, q.simple[code]);
   });
