@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<title>Nabz, direction 5: Editorial</title>
+<style>
+  :root{
+    --paper:#FFFFFF;
+    --ink:#000000;
+    --ink-2:#5E5E5E;      /* the same ink, thinned for secondary text */
+    --rule:#000000;
+    --hair:#CFCFCF;
+    --signal:#D0161E;     /* Swiss red: listening state, red flag. Nothing else. */
+    --wall:#E9E9E6;       /* presentation wall only, not part of the product */
+    --deva:"ITF Devanagari","Kohinoor Devanagari",sans-serif;
+    --sans:"Helvetica Neue",Helvetica,"ITF Devanagari",sans-serif;
+    --voice:Charter,"Iowan Old Style",Georgia,serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--wall);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased;padding:56px 80px 80px}
+  .note{max-width:860px;font-size:15px;line-height:1.55;color:#222;margin-bottom:48px}
+  .note b{font-weight:700}
+  .phones{display:flex;gap:56px;align-items:flex-start;margin-bottom:64px}
+  .cap{font-size:13px;color:#555;margin:0 0 10px 2px}
+  .frame{width:375px;height:812px;background:var(--paper);position:relative;overflow:hidden;border-radius:44px;box-shadow:0 0 0 1px #c9c9c5}
+  .tab{font-variant-numeric:tabular-nums lining-nums}
+
+  /* ---------- Patient phone (M1) ---------- */
+  .m{padding:58px 28px 34px 28px;height:100%;display:flex;flex-direction:column}
+  .mast{display:flex;justify-content:space-between;align-items:baseline;padding-bottom:12px;border-bottom:1px solid var(--rule)}
+  .brand{font-family:var(--sans);font-weight:700;font-size:22px;letter-spacing:-.02em}
+  .brand span{font-family:var(--deva);font-weight:500;font-size:17px;color:var(--ink-2);margin-left:6px;letter-spacing:0}
+  .replay{display:flex;align-items:center;gap:7px;font-size:16px;font-weight:500;color:var(--ink);background:none;border:0;font-family:var(--sans);padding:6px 0}
+  .replay svg{width:20px;height:20px}
+  .progress{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-top:22px}
+  .progress i{height:3px;background:var(--hair)}
+  .progress i.on{background:var(--ink)}
+  .progress-t{font-size:15px;color:var(--ink-2);margin-top:9px}
+  .progress-t b{color:var(--ink);font-weight:600}
+
+  .q{margin-top:40px;font-family:var(--deva);font-weight:700;font-size:72px;line-height:1.18;letter-spacing:-.005em}
+  .q-roman{font-family:var(--sans);font-size:21px;line-height:1.3;color:var(--ink-2);margin-top:10px;font-weight:400}
+
+  .listen{margin-top:auto;border-top:4px solid var(--signal);padding-top:14px}
+  .listen-head{display:flex;align-items:center;gap:12px;color:var(--signal)}
+  .listen-head .hi{font-family:var(--deva);font-weight:700;font-size:30px;line-height:1.25}
+  .listen-head .ro{font-size:17px;font-weight:500}
+  .meter{display:flex;gap:3px;align-items:flex-end;height:26px;margin-left:auto}
+  .meter i{width:4px;background:var(--signal)}
+  .heard{font-family:var(--voice);font-style:italic;font-size:25px;line-height:1.3;margin-top:8px;color:var(--ink)}
+  .heard .caret{display:inline-block;width:2px;height:24px;background:var(--signal);vertical-align:-3px;margin-left:3px}
+
+  .answers{display:grid;grid-template-columns:repeat(3,1fr);margin:22px -28px 0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+  .ans{height:150px;padding:6px 0 4px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:var(--paper);border:0;font:inherit;color:inherit}
+  .ans + .ans{border-left:1px solid var(--rule)}
+  .ans svg{width:34px;height:34px;margin-bottom:8px}
+  .ans .hi{font-family:var(--deva);font-weight:600;font-size:27px;line-height:1.3}
+  .ans .ro{font-size:16px;color:var(--ink-2)}
+
+  /* ---------- Read-back (M2) ---------- */
+  .m2 .head{margin-top:24px}
+  .m2 h1{font-family:var(--deva);font-weight:700;font-size:50px;line-height:1.2}
+  .m2 .head .ro{font-size:20px;color:var(--ink-2);margin-top:4px}
+  .rb{margin-top:18px;border-top:1px solid var(--rule)}
+  .rb div{display:grid;grid-template-columns:112px 1fr;gap:12px;padding:9px 0 10px;border-bottom:1px solid var(--hair);align-items:baseline}
+  .rb dt{font-size:14.5px;color:var(--ink-2);line-height:1.3}
+  .rb dd{font-size:19.5px;line-height:1.28;font-weight:500}
+  .sahi{margin-top:auto;padding-top:12px}
+  .sahi .hi{font-family:var(--deva);font-weight:700;font-size:38px;line-height:1.25}
+  .sahi .hi small{font-family:var(--sans);font-weight:400;font-size:20px;color:var(--ink-2);margin-left:10px}
+  .acts{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+  .act{height:84px;border-radius:5px;display:flex;flex-direction:column;align-items:center;justify-content:center;border:2px solid var(--ink);font:inherit;background:var(--paper);color:var(--ink)}
+  
+  .act .hi{font-family:var(--deva);font-weight:600;font-size:26px;line-height:1.3}
+  .act .ro{font-size:16px;color:var(--ink-2)}
+  .act.yes{background:var(--ink);color:var(--paper)}
+  .act.yes .ro{color:#BDBDBD}
+
+  /* ---------- Doctor desktop (D1) ---------- */
+  .desk{width:1280px;height:800px;background:var(--paper);box-shadow:0 0 0 1px #c9c9c5;display:grid;grid-template-columns:316px 1fr;grid-template-rows:52px 1fr;font-size:14px}
+  .dmast{grid-column:1/-1;display:flex;align-items:baseline;gap:28px;padding:16px 32px 0;border-bottom:2px solid var(--ink)}
+  .dmast .brand{font-size:21px}
+  .dmast .sec{font-size:14px;color:var(--ink-2)}
+  .dmast .date{margin-left:auto;font-size:14px;color:var(--ink-2)}
+
+  .queue{border-right:1px solid var(--ink);padding:18px 0 0}
+  .queue h2{font-size:15px;font-weight:700;padding:0 24px 10px 32px;display:flex;justify-content:space-between}
+  .queue h2 span{font-weight:400;color:var(--ink-2)}
+  .qrow{display:grid;padding-top:16px;grid-template-columns:40px 1fr 54px;column-gap:12px;padding:14px 24px 15px 32px;border-top:1px solid var(--hair);position:relative}
+  .qrow:first-of-type{border-top:1px solid var(--ink)}
+  .qrow .tok{font-size:34px;font-weight:300;line-height:1;letter-spacing:-.02em;grid-column:1;grid-row:1/4}
+  .qrow .cc{grid-column:2;grid-row:1;font-family:var(--voice);font-style:italic;font-size:16px;line-height:1.3}
+  .qrow .meta{font-size:13px;color:var(--ink-2);margin-top:4px;grid-column:2;grid-row:2}
+  .qrow .wait{font-size:20px;font-weight:500;text-align:right;line-height:1.1;grid-column:3;grid-row:1/4}
+  .qrow .wait small{display:block;font-size:12px;font-weight:400;color:var(--ink-2)}
+  .qrow.sel{background:#F1F1EF}
+  .qrow.sel::before{content:"";position:absolute;left:0;top:-1px;bottom:-1px;width:0}
+  .qrow.sel .tok{font-weight:700}
+  .flag{color:var(--signal);font-size:13px;font-weight:600;display:flex;align-items:center;gap:5px;margin-top:6px;grid-column:2;grid-row:3}
+  .flag svg{width:11px;height:11px}
+  .qfoot{padding:14px 24px 0 32px;font-size:12.5px;color:var(--ink-2);line-height:1.45;border-top:1px solid var(--hair)}
+
+  .sum{padding:20px 36px 0 40px;overflow:hidden}
+  .shead{display:grid;grid-template-columns:auto 1fr;column-gap:28px;align-items:end;padding-bottom:14px;border-bottom:1px solid var(--ink)}
+  .shead .big{font-size:52px;font-weight:700;line-height:.9;letter-spacing:-.03em}
+  .facts{display:flex;gap:0;font-size:14px;line-height:1.3}
+  .facts div{padding:0 18px;border-left:1px solid var(--hair)}
+  .facts div:first-child{padding-left:0;border-left:0}
+  .facts dt{color:var(--ink-2);font-size:12.5px}
+  .facts dd{font-weight:600;font-size:15px}
+
+  .lede{display:grid;grid-template-columns:1.25fr 1fr;column-gap:36px;padding:18px 0 18px;border-bottom:1px solid var(--ink)}
+  .lede .k{font-size:12.5px;color:var(--ink-2);margin-bottom:2px}
+  .cc-big{font-size:27px;font-weight:700;letter-spacing:-.01em;line-height:1.15}
+  .quote{font-family:var(--voice);font-style:italic;font-size:15.5px;line-height:1.4;margin-top:4px}
+  .gaps{display:flex;gap:26px;margin-top:12px;font-size:14px}
+  .gaps b{font-size:20px;font-weight:700;margin-right:5px}
+  .asked{border-left:1px solid var(--hair);padding-left:22px}
+  .asked .quote{font-size:19px;line-height:1.35;margin-top:4px}
+  .asked .src{font-size:12.5px;color:var(--ink-2);margin-top:6px}
+
+  table{width:100%;border-collapse:collapse;margin-top:2px}
+  th{font-weight:400;color:var(--ink-2);font-size:12.5px;text-align:left;padding:9px 10px 7px 0;border-bottom:1px solid var(--ink)}
+  th.n,td.n{width:26px;text-align:right;padding-right:14px}
+  td{padding:11px 10px 11px 0;border-bottom:1px solid var(--hair);vertical-align:baseline;line-height:1.25}
+  td.n{color:var(--ink-2);font-size:13px}
+  td.q{width:250px;font-size:14.5px;font-weight:400;color:#222}
+  td.a{width:220px;font-size:19.5px;font-weight:600}
+  td.x{font-family:var(--voice);font-style:italic;font-size:15px}
+  td.s{width:150px;font-size:13.5px;text-align:left}
+  td.dash{color:var(--ink-2);font-weight:400}
+  .st-check{font-weight:700}
+  .st-check::before{content:"";display:inline-block;width:7px;height:7px;border:1.5px solid var(--ink);transform:rotate(45deg);margin-right:7px;vertical-align:1px}
+  .st-deny{color:var(--ink)}
+  .st-dk{font-style:italic}
+  .st-na{color:var(--ink-2)}
+  .st-na small{display:block;font-size:12px}
+  .ai{display:block;font-size:13px;color:var(--ink);margin-top:3px}
+  .ai b{font-weight:700;color:var(--ink)}
+  tr.ai-row td{border-top:1px dashed var(--ink-2)}
+</style>
+</head>
+<body>
+
+<p class="note"><b>Direction 5, Editorial.</b> Sources: the Swiss International Typographic Style (Müller-Brockmann's asymmetric grid, flush-left ragged-right), the broadsheet results table, Zerodha Kite's calm dense rows with aligned numerals, and Things 3's quiet single-style lists. Rules: (1) type does the work, so the question is the largest thing on the phone and the boxes are replaced by rules; (2) one ink and one signal red, and red only ever means "your turn to speak" for the patient or a red flag for the doctor; (3) anything the patient said word for word is set in Charter italic, everything Nabz wrote is set in Helvetica, so a quote never passes as a summary; (4) the patient side is roomy and the doctor side is dense, and the two never borrow each other's density.</p>
+
+<div class="phones">
+  <!-- M1 -->
+  <div>
+    <p class="cap">M1, question while listening</p>
+    <div class="frame">
+      <div class="m">
+        <div class="mast">
+          <div class="brand">Nabz<span>नब्ज़</span></div>
+          <button class="replay"><svg viewBox="0 0 20 20" fill="none" stroke="#000" stroke-width="1.7"><path d="M4.5 7.5A6.5 6.5 0 1 1 3.6 12"/><path d="M4.3 3.2v4.6h4.6"/></svg>Phir se suniye</button>
+        </div>
+        <div class="progress"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div>
+        <p class="progress-t tab">Sawaal <b>3</b> / 5</p>
+
+        <h1 class="q">आपको ठंड<br>लगती है?</h1>
+        <p class="q-roman">Aapko thand lagti hai?</p>
+
+        <div class="listen">
+          <div class="listen-head">
+            <svg width="22" height="30" viewBox="0 0 22 30" fill="none" stroke="#D0161E" stroke-width="2.2"><rect x="6" y="1.5" width="10" height="17" rx="5" fill="#D0161E"/><path d="M2 14a9 9 0 0 0 18 0M11 23v5M6 28.5h10"/></svg>
+            <span class="hi">अब बोलिए</span><span class="ro">Ab boliye</span>
+            <span class="meter" aria-hidden="true"><i style="height:9px"></i><i style="height:18px"></i><i style="height:26px"></i><i style="height:14px"></i><i style="height:21px"></i><i style="height:7px"></i></span>
+          </div>
+          <p class="heard">“haan, raat ko…<span class="caret"></span></p>
+        </div>
+
+        <div class="answers">
+          <button class="ans"><svg viewBox="0 0 34 34" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18l7.5 7.5L28 9"/></svg><span class="hi">हाँ</span><span class="ro">Haan</span></button>
+          <button class="ans"><svg viewBox="0 0 34 34" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round"><path d="M8 8l18 18M26 8L8 26"/></svg><span class="hi">नहीं</span><span class="ro">Nahi</span></button>
+          <button class="ans"><svg viewBox="0 0 34 34" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round"><path d="M11 11.5a6 6 0 1 1 8.6 5.4c-1.6.8-2.6 2-2.6 3.8V22"/><circle cx="17" cy="28" r="1.2" fill="#000"/></svg><span class="hi">पता नहीं</span><span class="ro">Pata nahi</span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- M2 -->
+  <div>
+    <p class="cap">M2, read-back</p>
+    <div class="frame">
+      <div class="m m2">
+        <div class="mast">
+          <div class="brand">Nabz<span>नब्ज़</span></div>
+          <button class="replay"><svg viewBox="0 0 20 20" fill="none" stroke="#000" stroke-width="1.7"><path d="M4.5 7.5A6.5 6.5 0 1 1 3.6 12"/><path d="M4.3 3.2v4.6h4.6"/></svg>Phir se suniye</button>
+        </div>
+        <div class="head">
+          <h1>आपने बताया</h1>
+          <p class="ro">Aapne bataya</p>
+        </div>
+        <dl class="rb">
+          <div><dt>Takleef</dt><dd>Teen din se bukhar</dd></div>
+          <div><dt>Bukhar kab se</dt><dd>Teen din</dd></div>
+          <div><dt>Bukhar ka tarika</dt><dd>Kabhi aata kabhi jaata</dd></div>
+          <div><dt>Thand</dt><dd>Haan, raat ko</dd></div>
+          <div><dt>Badan dard</dt><dd>Thoda sa</dd></div>
+          <div><dt>Safar</dt><dd>Nahi</dd></div>
+          <div><dt>Dawai li</dt><dd>Pata nahi, mummy ne di thi</dd></div>
+        </dl>
+        <div class="sahi"><p class="hi">सही है?<small>Sahi hai?</small></p></div>
+        <div class="acts">
+          <button class="act yes"><span class="hi">हाँ, सही है</span><span class="ro">Haan, sahi hai</span></button>
+          <button class="act"><span class="hi">बदलो</span><span class="ro">Badlo</span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<p class="cap">D1, doctor desktop, 1280 × 800</p>
+<div class="desk">
+  <div class="dmast">
+    <div class="brand">Nabz</div>
+    <span class="sec">OPD waiting room</span>
+    <span class="date">Monday, 30 November</span>
+  </div>
+
+  <aside class="queue">
+    <h2>Queue <span>in token order</span></h2>
+    <div class="qrow">
+      <div class="tok tab">1</div>
+      <div class="cc">“bukhar 3 din se”</div>
+      <div class="wait tab">24<small>min</small></div>
+      <div class="meta tab">18–40, female</div>
+    </div>
+    <div class="qrow sel">
+      <div class="tok tab">2</div>
+      <div class="cc">“pet dard 2 din se”</div>
+      <div class="wait tab">17<small>min</small></div>
+      <div class="meta tab">41–60, male, returning</div>
+    </div>
+    <div class="qrow">
+      <div class="tok tab">3</div>
+      <div class="cc">“seene mein dard; saans phoolna”</div>
+      <div class="wait tab">6<small>min</small></div>
+      <div class="meta tab">60+, male</div>
+      <div class="flag"><svg viewBox="0 0 11 11"><path d="M5.5 0L11 10H0z" fill="#D0161E"/></svg>Red flag</div>
+    </div>
+    <p class="qfoot">The order never changes. A red flag is marked where the patient sits in the queue.</p>
+  </aside>
+
+  <main class="sum">
+    <div class="shead">
+      <div class="big tab">Token 2</div>
+      <dl class="facts">
+        <div><dt>Age</dt><dd class="tab">41–60</dd></div>
+        <div><dt>Sex</dt><dd>Male</dd></div>
+        <div><dt>Language</dt><dd>Hindi</dd></div>
+        <div><dt>Source</dt><dd>Told by the patient</dd></div>
+        <div><dt>Waiting</dt><dd class="tab">17 min</dd></div>
+      </dl>
+    </div>
+
+    <div class="lede">
+      <div>
+        <p class="k">Complaint</p>
+        <p class="cc-big">Pet dard 2 din se</p>
+        <p class="quote">“Pet mein dard hai, do din se. Khoon nahi aaya.”</p>
+        <p class="gaps tab"><span><b>1</b>not asked</span><span><b>1</b>don’t know</span><span><b>1</b>needs check</span></p>
+      </div>
+      <div class="asked">
+        <p class="k">Patient asked, at an earlier visit</p>
+        <p class="quote">“Pantoprazole khaane se pehle ya baad?”</p>
+      </div>
+    </div>
+
+    <table>
+      <thead><tr><th class="n">#</th><th>Your question</th><th>Answer</th><th>Exact words</th><th>Status</th></tr></thead>
+      <tbody class="tab">
+        <tr><td class="n">1</td><td class="q">Where is the stomach pain?</td><td class="a">Naabhi ke upar</td><td class="x">“Naabhi ke upar.”</td><td class="s"></td></tr>
+        <tr><td class="n">2</td><td class="q">Since when?</td><td class="a">do din</td><td class="x">“do din se” <span style="font-style:normal;font-family:var(--sans);font-size:12px;color:var(--ink-2)">from complaint</span></td><td class="s"></td></tr>
+        <tr><td class="n">3</td><td class="q">Related to food?</td><td class="a">Haan, khane ke baad</td><td class="x">“Haan, khane ke baad.”</td><td class="s"></td></tr>
+        <tr><td class="n">4</td><td class="q">Any vomiting?</td><td class="a">Ek baar</td><td class="x">“Ek baar.”</td><td class="s st-check">Needs check</td></tr>
+        <tr><td class="n">5</td><td class="q">Blood in stool or vomit?</td><td class="a">Nahi</td><td class="x">“Khoon nahi aaya.”</td><td class="s st-deny">Denied</td></tr>
+        <tr><td class="n">6</td><td class="q">Painkillers taken?</td><td class="a">Haan, Brufen li thi</td><td class="x">“Haan, Brufen li thi.”</td><td class="s"></td></tr>
+        <tr><td class="n">7</td><td class="q">Diabetes or BP?</td><td class="a">Pata nahi</td><td class="x">“Pata nahi.”</td><td class="s st-dk">Don’t know</td></tr>
+        <tr><td class="n">8</td><td class="q">Medicine allergy?</td><td class="a dash">—</td><td class="x dash">—</td><td class="s st-na">Not asked<small>no answer after 3 tries</small></td></tr>
+        <tr class="ai-row"><td class="n">9</td><td class="q">Does the pain wake you at night?<span class="ai"><b>AI-suggested</b>, not from your list</span></td><td class="a">Nahi</td><td class="x">“Nahi, raat ko theek rehta hai.”</td><td class="s st-deny">Denied</td></tr>
+      </tbody>
+    </table>
+  </main>
+</div>
+</body>
+</html>

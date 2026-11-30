@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<title>Nabz, direction 6: Instrument</title>
+<style>
+  :root{
+    --chassis:#D8D6D0;     /* Braun light grey housing */
+    --chassis-lo:#C9C6BE;
+    --engrave:#4A4842;     /* label paint */
+    --key:#F2F1EC;         /* key top */
+    --key-side:#ABA79D;    /* key skirt, gives travel */
+    --key-dark:#2E2D2A;
+    --lcd:#C9CEB7;         /* reflective LCD, warm grey-green */
+    --lcd-ink:#20241B;
+    --lcd-dim:#646A55;
+    --paper-lcd:#E9EAE2;   /* doctor's backlit panel */
+    --orange:#FF5A14;      /* the one signal colour */
+    --wall:#EFEEEB;
+    --deva:"Kohinoor Devanagari","ITF Devanagari",sans-serif;
+    --sans:"Avenir Next","Kohinoor Devanagari",sans-serif;
+    --num:"DIN Alternate","Avenir Next",sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--wall);font-family:var(--sans);color:var(--lcd-ink);-webkit-font-smoothing:antialiased;padding:56px 80px 80px}
+  .note{max-width:860px;font-size:15px;line-height:1.55;color:#2a2a28;margin-bottom:48px}
+  .phones{display:flex;gap:56px;align-items:flex-start;margin-bottom:64px}
+  .cap{font-size:13px;color:#66645e;margin:0 0 10px 2px}
+  .num{font-family:var(--num);font-variant-numeric:tabular-nums}
+  button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+
+  /* engraved label: painted into the housing */
+  .eng{font-family:var(--sans);font-weight:600;font-size:13px;letter-spacing:.02em;color:var(--engrave);text-shadow:0 1px 0 rgba(255,255,255,.55)}
+
+  .frame{width:375px;height:812px;background:var(--chassis);position:relative;overflow:hidden;border-radius:46px;box-shadow:inset 0 0 0 1px #bcb9b1, inset 0 2px 0 rgba(255,255,255,.6)}
+  .m{padding:56px 22px 30px;height:100%;display:flex;flex-direction:column}
+
+  .top{display:flex;justify-content:space-between;align-items:flex-start}
+  .brand{display:flex;align-items:center;gap:7px;font-weight:700;font-size:21px;color:var(--key-dark);letter-spacing:-.01em;text-shadow:0 1px 0 rgba(255,255,255,.5)}
+  .brand svg{width:30px;height:16px}
+  .replay{display:flex;flex-direction:column;align-items:center;gap:6px}
+  .rkey{width:52px;height:52px;border-radius:50%;background:var(--key);display:grid;place-items:center;box-shadow:0 4px 0 var(--key-side),0 5px 0 #8e8a81,inset 0 1px 0 #fff}
+  .rkey:active{transform:translateY(3px);box-shadow:0 1px 0 var(--key-side),0 2px 0 #8e8a81}
+  .replay .eng{font-size:13px}
+
+  .grill{display:grid;grid-template-columns:repeat(14,5px);gap:5px;margin:-6px 0 0 2px}
+  .grill i{width:5px;height:5px;border-radius:50%;background:#B7B4AB;box-shadow:inset 0 1px 1px rgba(0,0,0,.25)}
+
+  .prog{display:flex;align-items:center;gap:10px;margin:18px 0 10px 2px}
+  .leds{display:flex;gap:7px}
+  .leds i{width:11px;height:11px;border-radius:50%;background:#BDBAB2;box-shadow:inset 0 1px 1px rgba(0,0,0,.3)}
+  .leds i.done{background:var(--key-dark);box-shadow:none}
+  .leds i.now{background:var(--key-dark);box-shadow:0 0 0 2.5px var(--chassis),0 0 0 4px var(--key-dark)}
+
+  /* display window */
+  .bezel{background:#2B2A27;border-radius:18px;padding:7px;box-shadow:0 1px 0 rgba(255,255,255,.7)}
+  .lcd{background:var(--lcd);border-radius:11px;box-shadow:inset 0 2px 3px rgba(0,0,0,.28);padding:18px 18px 0;color:var(--lcd-ink);overflow:hidden}
+  .lcd .q{font-family:var(--deva);font-weight:700;font-size:50px;line-height:1.28}
+  .lcd .ro{font-size:19px;font-weight:500;color:var(--lcd-dim);margin-top:2px}
+  .lcd .sep{border-top:1.5px dotted var(--lcd-dim);margin:16px 0 12px}
+  .heard{font-size:23px;font-weight:500;line-height:1.3;padding-bottom:14px}
+  .heard .lbl{display:block;font-size:13px;font-weight:600;color:var(--lcd-dim);margin-bottom:2px}
+  .cursor{display:inline-block;width:11px;height:22px;background:var(--lcd-ink);vertical-align:-3px;margin-left:3px}
+  .annun{margin:0 -18px;background:var(--orange);color:#1d1408;display:flex;align-items:center;gap:10px;padding:10px 18px 11px}
+  .annun .hi{font-family:var(--deva);font-weight:700;font-size:28px;line-height:1.2}
+  .annun .r{font-size:17px;font-weight:600}
+  .annun .lvl{margin-left:auto;display:flex;gap:3px;align-items:flex-end;height:24px}
+  .annun .lvl i{width:4px;background:#1d1408}
+
+  /* answer keys */
+  .tray{margin-top:auto;background:var(--chassis-lo);border-radius:20px;padding:30px 10px 18px;box-shadow:inset 0 2px 4px rgba(0,0,0,.18),0 1px 0 rgba(255,255,255,.6);position:relative}
+  .tray > .eng{position:absolute;top:9px;left:16px}
+  .keys{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .key{height:164px;border-radius:14px;background:var(--key);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;box-shadow:0 7px 0 var(--key-side),0 8px 0 #8e8a81,inset 0 1px 0 #fff,inset 0 -2px 0 #E2E0D9;transition:transform .06s,box-shadow .06s}
+  .key:active{transform:translateY(6px);box-shadow:0 1px 0 var(--key-side),0 2px 0 #8e8a81,inset 0 1px 0 #fff}
+  .key svg{width:30px;height:30px;margin-bottom:6px}
+  .key .hi{font-family:var(--deva);font-weight:600;font-size:27px;line-height:1.3;color:var(--key-dark)}
+  .key .r{font-size:15px;font-weight:500;color:#5b5953}
+
+  /* M2 */
+  .lcd.rb{padding:16px 16px 6px}
+  .rb h1{font-family:var(--deva);font-weight:700;font-size:40px;line-height:1.25}
+  .rb .ro{font-size:17px}
+  .rb dl{margin-top:10px}
+  .rb dl div{display:grid;grid-template-columns:104px 1fr;gap:10px;padding:8px 0 8px;border-top:1.5px dotted rgba(32,36,27,.35);align-items:baseline}
+  .rb dt{font-size:13.5px;font-weight:600;color:var(--lcd-dim);line-height:1.3}
+  .rb dd{font-size:19px;font-weight:600;line-height:1.25}
+  .ask{margin:18px 0 0 4px;font-family:var(--deva);font-weight:700;font-size:34px;line-height:1.25;color:var(--key-dark);text-shadow:0 1px 0 rgba(255,255,255,.5)}
+  .ask small{font-family:var(--sans);font-size:18px;font-weight:500;color:#5b5953;margin-left:8px}
+  .tray.two{padding-top:20px}
+  .keys.two{grid-template-columns:1fr 1fr}
+  .keys.two .key{height:96px}
+  .key.dark{background:var(--key-dark);box-shadow:0 7px 0 #141412,0 8px 0 #000,inset 0 1px 0 #55534d}
+  .key.dark .hi{color:#F2F1EC}.key.dark .r{color:#B9B6AE}
+
+  /* ---------- D1 console ---------- */
+  .desk{width:1280px;height:800px;background:var(--chassis);box-shadow:inset 0 0 0 1px #bcb9b1;display:grid;grid-template-columns:318px 1fr;grid-template-rows:56px 1fr;border-radius:10px;overflow:hidden}
+  .dtop{grid-column:1/-1;display:flex;align-items:center;gap:26px;padding:0 28px;border-bottom:1px solid #B9B6AE;box-shadow:0 1px 0 rgba(255,255,255,.6)}
+  .dtop .brand{font-size:19px}
+  .dtop .clock{margin-left:auto;display:flex;align-items:center;gap:14px}
+  .dtop .clock .num{font-size:22px;color:var(--key-dark)}
+
+  .q-col{padding:18px 18px 18px 24px;border-right:1px solid #B9B6AE;box-shadow:1px 0 0 rgba(255,255,255,.6)}
+  .q-col > .eng{display:flex;justify-content:space-between;margin:0 4px 12px}
+  .ch{display:grid;grid-template-columns:58px 1fr;column-gap:16px;padding:16px 4px 16px 2px;border-top:1px solid #B9B6AE;box-shadow:inset 0 1px 0 rgba(255,255,255,.6)}
+  .ch:last-of-type{border-bottom:1px solid #B9B6AE}
+  .ch .tokkey{grid-row:1/5;width:58px;height:58px;border-radius:10px;background:var(--key);display:grid;place-items:center;font-size:32px;color:var(--key-dark);box-shadow:0 5px 0 var(--key-side),0 6px 0 #8e8a81,inset 0 1px 0 #fff}
+  .ch.sel .tokkey{transform:translateY(4px);background:var(--key-dark);color:var(--key);box-shadow:0 1px 0 #141412,0 2px 0 #000}
+  .ch .cc{font-size:15.5px;font-weight:600;color:var(--key-dark);line-height:1.3}
+  .ch .meta{font-size:13px;color:#5b5953;margin-top:3px;display:flex;justify-content:space-between}
+  .ch .meta .num{font-size:17px;color:var(--key-dark)}
+  .ch .rf{display:flex;align-items:center;gap:7px;margin-top:7px;font-size:13px;font-weight:700;color:#A83605}
+  .ch .rf i{width:11px;height:11px;border-radius:50%;background:var(--orange);box-shadow:0 0 0 2px #F5C2A6}
+  .ch .ret{font-size:12.5px;color:#5b5953;margin-top:3px}
+  .ch.sel .cc::after{content:"on the panel";font-size:12px;font-weight:600;color:var(--engrave);margin-left:8px}
+  .q-col .foot{font-size:12.5px;color:#5b5953;line-height:1.45;margin:6px 4px 0}
+
+  .panel{padding:16px 24px 18px 22px}
+  .pbez{background:#2B2A27;border-radius:16px;padding:6px;height:100%}
+  .pscr{background:var(--paper-lcd);border-radius:11px;height:100%;box-shadow:inset 0 2px 3px rgba(0,0,0,.22);padding:16px 22px 0;color:var(--lcd-ink);overflow:hidden}
+  .groove{border:0;height:2px;background:linear-gradient(#BFC0B6 0 1px,#fff 1px 2px)}
+  .phead{display:flex;align-items:flex-end;gap:26px;padding-bottom:12px}
+  .phead .tk{font-family:var(--num);font-size:60px;line-height:.9;color:var(--key-dark)}
+  .phead .tk small{font-family:var(--sans);font-size:15px;font-weight:600;color:var(--lcd-dim);display:block;margin-bottom:4px}
+  .fld dt{font-size:12px;font-weight:600;color:var(--lcd-dim)}
+  .fld dd{font-size:15px;font-weight:600}
+  .ctr{margin-left:auto;display:flex;gap:10px}
+  .ctr div{display:flex;flex-direction:column;align-items:center;gap:3px}
+  .ctr .win{background:var(--lcd);border-radius:5px;box-shadow:inset 0 1px 2px rgba(0,0,0,.3);width:46px;height:36px;display:grid;place-items:center;font-size:24px}
+  .ctr span:last-child{font-size:12px;font-weight:600;color:var(--lcd-dim)}
+
+  .lede{display:grid;grid-template-columns:1.2fr 1fr;gap:28px;padding:16px 0 16px}
+  .lede .k{font-size:12px;font-weight:600;color:var(--lcd-dim)}
+  .lede .cc{font-size:24px;font-weight:700;line-height:1.2}
+  .quote{font-style:italic;font-size:15px;line-height:1.4;color:#3b3f33}
+  .asked{border-left:2px solid #C9CABF;padding-left:18px}
+  .asked .quote{font-size:18px;font-weight:500;color:var(--lcd-ink);margin-top:2px}
+
+  .rows{display:grid;grid-template-columns:42px 250px 222px 1fr 160px;column-gap:0}
+  .rows .h{font-size:12px;font-weight:600;color:var(--lcd-dim);padding:10px 14px 6px 0}
+  .rows .c{padding:11px 14px 11px 0;border-top:1px solid #CFD0C6;align-items:baseline;line-height:1.25}
+  .rows .n{font-family:var(--num);font-size:15px;color:var(--lcd-dim);text-align:right}
+  .rows .qq{font-size:14.5px}
+  .rows .a{font-size:20px;font-weight:700}
+  .rows .x{font-style:italic;font-size:15px;color:#3b3f33}
+  .st{font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:7px}
+  .st i{width:10px;height:10px;border-radius:50%;flex:none}
+  .st.chk i{background:var(--key-dark)}
+  .st.den i{border:2px solid var(--key-dark)}
+  .st.dk i{border:2px solid var(--key-dark);background:linear-gradient(90deg,var(--key-dark) 50%,transparent 50%)}
+  .st.na{color:var(--lcd-dim)} .st.na i{border:2px dashed var(--lcd-dim)}
+  .st small{display:block;font-weight:500;font-size:12px}
+  .ai{display:block;font-size:13px;font-weight:700;margin-top:3px}
+  .ai span{font-weight:500}
+  .ai-c{background:rgba(32,36,27,.05)}
+</style>
+</head>
+<body>
+
+<p class="note"><b>Direction 6, Instrument.</b> Sources: Teenage Engineering's OP-1 and TX-6 (lowercase labels painted on the body, one display, keys you can feel), Dieter Rams's Braun ET66 and T3 (warm grey housing, quiet controls), and bedside monitor panels (a reflective readout, lamps for state). Rules: (1) everything the patient touches is a key with travel, and every key is the same size, colour and depth, so no answer is favoured; (2) everything Nabz says or hears appears only in the readout window, nowhere else; (3) orange is a lamp, not a colour scheme: it lights only when Nabz is listening, and on the console only for a red flag; (4) labels are painted on the housing in lowercase, never smaller than 13px on the phone.</p>
+
+<div class="phones">
+<!-- M1 -->
+<div>
+  <p class="cap">M1, question while listening</p>
+  <div class="frame"><div class="m">
+    <div class="top">
+      <div>
+        <div class="brand"><svg viewBox="0 0 30 16" fill="none" stroke="#2E2D2A" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M1 9h7l2.5-6 4 12 3-9 1.5 3H29"/></svg>nabz</div>
+        <div class="grill" style="margin-top:12px"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <div class="replay">
+        <button class="rkey" aria-label="Phir se suniye"><svg width="24" height="24" viewBox="0 0 20 20" fill="none" stroke="#2E2D2A" stroke-width="2" stroke-linecap="round"><path d="M4.5 7.5A6.5 6.5 0 1 1 3.6 12"/><path d="M4.3 3.2v4.6h4.6"/></svg></button>
+        <span class="eng">phir se suniye</span>
+      </div>
+    </div>
+
+    <div class="prog">
+      <div class="leds"><i class="done"></i><i class="done"></i><i class="now"></i><i></i><i></i></div>
+      <span class="eng">sawaal <span class="num" style="font-size:15px;color:#2E2D2A">3</span> / 5</span>
+    </div>
+
+    <div class="bezel"><div class="lcd">
+      <p class="q">आपको ठंड<br>लगती है?</p>
+      <p class="ro">Aapko thand lagti hai?</p>
+      <div class="sep"></div>
+      <p class="heard"><span class="lbl">sun rahe hain</span>haan, raat ko…<span class="cursor"></span></p>
+      <div class="annun">
+        <svg width="18" height="26" viewBox="0 0 22 30" fill="none" stroke="#1d1408" stroke-width="2.4"><rect x="6" y="1.5" width="10" height="17" rx="5" fill="#1d1408"/><path d="M2 14a9 9 0 0 0 18 0M11 23v5M6 28.5h10"/></svg>
+        <span class="hi">अब बोलिए</span><span class="r">Ab boliye</span>
+        <span class="lvl"><i style="height:8px"></i><i style="height:17px"></i><i style="height:24px"></i><i style="height:12px"></i><i style="height:20px"></i><i style="height:6px"></i></span>
+      </div>
+    </div></div>
+
+    <div class="tray">
+      <span class="eng">jawab</span>
+      <div class="keys">
+        <button class="key"><svg viewBox="0 0 34 34" fill="none" stroke="#2E2D2A" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18l7.5 7.5L28 9"/></svg><span class="hi">हाँ</span><span class="r">Haan</span></button>
+        <button class="key"><svg viewBox="0 0 34 34" fill="none" stroke="#2E2D2A" stroke-width="3.2" stroke-linecap="round"><path d="M8 8l18 18M26 8L8 26"/></svg><span class="hi">नहीं</span><span class="r">Nahi</span></button>
+        <button class="key"><svg viewBox="0 0 34 34" fill="none" stroke="#2E2D2A" stroke-width="3.2" stroke-linecap="round"><path d="M11 11.5a6 6 0 1 1 8.6 5.4c-1.6.8-2.6 2-2.6 3.8V22"/><circle cx="17" cy="28" r="1.3" fill="#2E2D2A"/></svg><span class="hi">पता नहीं</span><span class="r">Pata nahi</span></button>
+      </div>
+    </div>
+  </div></div>
+</div>
+
+<!-- M2 -->
+<div>
+  <p class="cap">M2, read-back</p>
+  <div class="frame"><div class="m">
+    <div class="top">
+      <div>
+        <div class="brand"><svg viewBox="0 0 30 16" fill="none" stroke="#2E2D2A" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M1 9h7l2.5-6 4 12 3-9 1.5 3H29"/></svg>nabz</div>
+        <div class="grill" style="margin-top:12px"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      </div>
+      <div class="replay">
+        <button class="rkey" aria-label="Phir se suniye"><svg width="24" height="24" viewBox="0 0 20 20" fill="none" stroke="#2E2D2A" stroke-width="2" stroke-linecap="round"><path d="M4.5 7.5A6.5 6.5 0 1 1 3.6 12"/><path d="M4.3 3.2v4.6h4.6"/></svg></button>
+        <span class="eng">phir se suniye</span>
+      </div>
+    </div>
+
+    <div class="bezel" style="margin-top:18px"><div class="lcd rb">
+      <h1>आपने बताया</h1>
+      <p class="ro">Aapne bataya</p>
+      <dl>
+        <div><dt>Takleef</dt><dd>Teen din se bukhar</dd></div>
+        <div><dt>Bukhar kab se</dt><dd>Teen din</dd></div>
+        <div><dt>Bukhar ka tarika</dt><dd>Kabhi aata kabhi jaata</dd></div>
+        <div><dt>Thand</dt><dd>Haan, raat ko</dd></div>
+        <div><dt>Badan dard</dt><dd>Thoda sa</dd></div>
+        <div><dt>Safar</dt><dd>Nahi</dd></div>
+        <div><dt>Dawai li</dt><dd>Pata nahi, mummy ne di thi</dd></div>
+      </dl>
+    </div></div>
+
+    <p class="ask">सही है?<small>Sahi hai?</small></p>
+    <div class="tray two">
+      <div class="keys two">
+        <button class="key dark"><span class="hi">हाँ, सही है</span><span class="r">Haan, sahi hai</span></button>
+        <button class="key"><span class="hi">बदलो</span><span class="r">Badlo</span></button>
+      </div>
+    </div>
+  </div></div>
+</div>
+</div>
+
+<p class="cap">D1, doctor console, 1280 × 800</p>
+<div class="desk">
+  <div class="dtop">
+    <div class="brand"><svg viewBox="0 0 30 16" fill="none" stroke="#2E2D2A" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M1 9h7l2.5-6 4 12 3-9 1.5 3H29"/></svg>nabz</div>
+    <span class="eng">opd waiting room</span>
+    <div class="clock"><span class="eng">mon 30 nov</span><span class="num">10:42</span></div>
+  </div>
+
+  <aside class="q-col">
+    <div class="eng"><span>queue</span><span>token order, fixed</span></div>
+    <div class="ch">
+      <div class="tokkey num">1</div>
+      <div class="cc">“bukhar 3 din se”</div>
+      <div class="meta"><span>18–40, female</span><span><span class="num">24</span> min</span></div>
+    </div>
+    <div class="ch sel">
+      <div class="tokkey num">2</div>
+      <div class="cc">“pet dard 2 din se”</div>
+      <div class="meta"><span>41–60, male</span><span><span class="num">17</span> min</span></div>
+      <div class="ret">returning patient</div>
+    </div>
+    <div class="ch">
+      <div class="tokkey num">3</div>
+      <div class="cc">“seene mein dard; saans phoolna”</div>
+      <div class="meta"><span>60+, male</span><span><span class="num">6</span> min</span></div>
+      <div class="rf"><i></i>red flag</div>
+    </div>
+    <p class="foot">Tokens stay in the order they arrived. The red-flag lamp lights in place.</p>
+  </aside>
+
+  <section class="panel"><div class="pbez"><div class="pscr">
+    <div class="phead">
+      <div class="tk"><small>token</small>2</div>
+      <dl class="fld"><dt>age</dt><dd class="num">41–60</dd></dl>
+      <dl class="fld"><dt>sex</dt><dd>Male</dd></dl>
+      <dl class="fld"><dt>language</dt><dd>Hindi</dd></dl>
+      <dl class="fld"><dt>source</dt><dd>Told by the patient</dd></dl>
+      <dl class="fld"><dt>waiting</dt><dd><span class="num">17</span> min</dd></dl>
+      <div class="ctr">
+        <div><span class="win num">1</span><span>not asked</span></div>
+        <div><span class="win num">1</span><span>don’t know</span></div>
+        <div><span class="win num">1</span><span>needs check</span></div>
+      </div>
+    </div>
+    <hr class="groove">
+    <div class="lede">
+      <div>
+        <p class="k">complaint</p>
+        <p class="cc">Pet dard 2 din se</p>
+        <p class="quote">“Pet mein dard hai, do din se. Khoon nahi aaya.”</p>
+      </div>
+      <div class="asked">
+        <p class="k">patient asked, earlier visit</p>
+        <p class="quote">“Pantoprazole khaane se pehle ya baad?”</p>
+      </div>
+    </div>
+    <hr class="groove">
+    <div class="rows">
+      <span class="h"></span><span class="h">your question</span><span class="h">answer</span><span class="h">exact words</span><span class="h">status</span>
+
+      <span class="c n">1</span><span class="c qq">Where is the stomach pain?</span><span class="c a">Naabhi ke upar</span><span class="c x">“Naabhi ke upar.”</span><span class="c"></span>
+      <span class="c n">2</span><span class="c qq">Since when?</span><span class="c a">do din</span><span class="c x">“do din se” <span style="font-style:normal;font-size:12px;color:var(--lcd-dim)">from complaint</span></span><span class="c"></span>
+      <span class="c n">3</span><span class="c qq">Related to food?</span><span class="c a">Haan, khane ke baad</span><span class="c x">“Haan, khane ke baad.”</span><span class="c"></span>
+      <span class="c n">4</span><span class="c qq">Any vomiting?</span><span class="c a">Ek baar</span><span class="c x">“Ek baar.”</span><span class="c st chk"><i></i>needs check</span>
+      <span class="c n">5</span><span class="c qq">Blood in stool or vomit?</span><span class="c a">Nahi</span><span class="c x">“Khoon nahi aaya.”</span><span class="c st den"><i></i>denied</span>
+      <span class="c n">6</span><span class="c qq">Painkillers taken?</span><span class="c a">Haan, Brufen li thi</span><span class="c x">“Haan, Brufen li thi.”</span><span class="c"></span>
+      <span class="c n">7</span><span class="c qq">Diabetes or BP?</span><span class="c a">Pata nahi</span><span class="c x">“Pata nahi.”</span><span class="c st dk"><i></i>don’t know</span>
+      <span class="c n">8</span><span class="c qq">Medicine allergy?</span><span class="c a" style="color:var(--lcd-dim);font-weight:500">—</span><span class="c x" style="color:var(--lcd-dim)">—</span><span class="c st na"><i></i><span>not asked<small>no answer after 3 tries</small></span></span>
+      <span class="c n ai-c">9</span><span class="c qq ai-c">Does the pain wake you at night?<span class="ai">AI-suggested, <span>not from your list</span></span></span><span class="c a ai-c">Nahi</span><span class="c x ai-c">“Nahi, raat ko theek rehta hai.”</span><span class="c st den ai-c"><i></i>denied</span>
+    </div>
+  </div></div></section>
+</div>
+</body>
+</html>

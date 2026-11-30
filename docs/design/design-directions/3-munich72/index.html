@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<title>Nabz / Direction 3 / Munich '72</title>
+<style>
+:root{
+  /* every colour has exactly one job */
+  --nabz:#0A78BE;    /* Munich blue: Nabz is speaking, Nabz added it, selected */
+  --you:#9DD3EE;     /* Munich light blue: the patient is speaking */
+  --haan:#00965A;    /* green: yes */
+  --nahi:#E8670C;    /* orange: no */
+  --pata:#FFD200;    /* yellow: don't know */
+  --empty:#C4C9CC;   /* silver: nothing was said */
+  --ink:#10332B;     /* Aicher dark green, in place of black */
+  --white:#FFFFFF;
+  --m:25px;          /* the module */
+  --lat:"Helvetica Neue","Helvetica",sans-serif;
+  --dev:"ITF Devanagari","Kohinoor Devanagari",sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#E9ECEC;color:var(--ink);font-family:var(--lat);-webkit-font-smoothing:antialiased}
+.page{width:1440px;padding:50px 80px 75px}
+.note{max-width:1050px;font-size:17px;line-height:1.55;margin-bottom:50px}
+.note h1{font-size:40px;font-weight:300;letter-spacing:-.01em;margin-bottom:12px}
+.note b{font-weight:700}
+.key{display:flex;gap:25px;margin-top:18px;font-size:15px}
+.key span{display:flex;align-items:center;gap:8px}
+.key i{display:block;width:20px;height:20px}
+.phones{display:flex;gap:75px;margin-bottom:75px;align-items:flex-start}
+.cap{font-size:15px;margin-top:12px}
+.cap b{font-weight:700}
+
+.phone{width:375px;height:812px;background:var(--white);overflow:hidden;display:flex;flex-direction:column}
+.dev{font-family:var(--dev)}
+
+/* top strip */
+.top{height:75px;display:flex;align-items:center;padding:0 0 0 25px;flex:none}
+.logo{display:flex;align-items:center;gap:8px;font-size:30px;font-weight:300;letter-spacing:-.02em}
+.prog{position:absolute;top:25px;left:25px;display:flex;gap:6px;align-items:center;color:#fff}
+.prog i{display:block;width:20px;height:20px;background:transparent;outline:2px solid rgba(255,255,255,.55);outline-offset:-2px}
+.prog i.d{background:#fff;outline:none}
+.prog i.n{background:var(--pata);outline:none}
+.prog b{font-weight:400;font-size:18px;margin-left:8px}
+.replay{margin-left:auto;height:75px;width:100px;background:var(--nabz);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:13px;line-height:1.1;text-align:center}
+
+/* question field */
+.qf{background:var(--nabz);color:#fff;padding:25px 25px 25px;position:relative;flex:none;height:275px;display:flex;flex-direction:column;justify-content:flex-end}
+.qf .pic{position:absolute;top:25px;right:20px}
+.qf .q{font-family:var(--dev);font-size:46px;font-weight:600;line-height:1.3}
+.qf .r{font-size:21px;font-weight:400;margin-top:4px}
+
+/* listening field */
+.lf{background:var(--you);padding:18px 25px 18px;flex:none;height:150px}
+.lf .h{display:flex;align-items:center;gap:16px}
+.lf .h .t{font-family:var(--dev);font-size:32px;font-weight:700;line-height:1.15}
+.lf .h .t span{display:block;font-family:var(--lat);font-size:18px;font-weight:500}
+.lf .tx{margin-top:14px;font-size:21px;font-style:italic}
+.lf .tx::after{content:"";display:inline-block;width:3px;height:22px;background:var(--ink);margin-left:3px;vertical-align:-4px;animation:b 1s steps(1) infinite}
+@keyframes b{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.lf .tx::after{animation:none}}
+
+/* answers: three equal fields */
+.af{flex:1;display:flex;flex-direction:column}
+.a{flex:1;display:flex;align-items:center;gap:20px;padding:0 25px}
+.a.y{background:var(--haan);color:#fff}
+.a.n{background:var(--nahi);color:#fff}
+.a.p{background:var(--pata);color:var(--ink)}
+.a .d{font-family:var(--dev);font-size:34px;font-weight:700;line-height:1.2}
+.a .l{font-size:19px;font-weight:500}
+
+/* M2 */
+.hf{background:var(--nabz);color:#fff;padding:12px 25px 16px;flex:none}
+.hf .d{font-family:var(--dev);font-size:36px;font-weight:700;line-height:1.3}
+.hf .l{font-size:19px}
+.rb{flex:1;display:flex;flex-direction:column;padding:4px 0}
+.ri{flex:1;display:grid;grid-template-columns:50px 1fr 30px;align-items:center;column-gap:12px;padding:0 25px 0 20px}
+.ri + .ri{border-top:1px solid var(--empty)}
+.ri .k{font-size:15px;line-height:1.2}
+.ri .v{font-size:21px;font-weight:700;line-height:1.2}
+.sf{background:var(--white);padding:6px 25px 10px;flex:none;border-top:4px solid var(--nabz)}
+.sf .d{font-family:var(--dev);font-size:34px;font-weight:700;line-height:1.3}
+.sf .d span{font-family:var(--lat);font-size:20px;font-weight:400;margin-left:10px}
+.acts{display:grid;grid-template-columns:1fr 1fr;height:100px;flex:none}
+.act{display:flex;flex-direction:column;justify-content:center;padding:0 20px;gap:2px}
+.act .row1{display:flex;align-items:center;gap:12px;font-family:var(--dev);font-size:26px;font-weight:700}
+.act small{font-size:16px;padding-left:44px}
+.act.ok{background:var(--haan);color:#fff}
+.act.ch{background:var(--you);color:var(--ink)}
+
+/* ---------- desktop ---------- */
+.desk{width:1280px;height:800px;background:#fff;display:grid;grid-template-columns:320px 1fr;overflow:hidden}
+.queue{display:flex;flex-direction:column;border-right:1px solid var(--empty)}
+.qh{height:75px;display:flex;align-items:center;justify-content:space-between;padding:0 25px;font-size:24px;font-weight:300}
+.qh .dev{font-size:18px;font-weight:500;margin-left:8px}
+.qh .clk{font-size:24px;font-weight:300}
+.tk{display:grid;grid-template-columns:75px 1fr;padding:18px 25px 18px 20px;border-top:1px solid var(--empty);column-gap:10px}
+.tk .no{font-size:64px;font-weight:200;line-height:.9;letter-spacing:-.04em}
+.tk .c{font-size:18px;font-weight:500;line-height:1.25}
+.tk .m{font-size:15px;margin-top:6px;display:flex;justify-content:space-between}
+.tk .m b{font-weight:700}
+.tk .ret{font-size:14px;margin-top:4px;display:flex;align-items:center;gap:6px}
+.tk.sel{background:var(--nabz);color:#fff;border-top-color:var(--nabz)}
+.tk .flag{grid-column:2;margin-top:10px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700}
+.qf2{margin-top:auto;padding:18px 25px;font-size:13px;line-height:1.45;color:#3E5A53;border-top:1px solid var(--empty)}
+
+.sum{display:flex;flex-direction:column;min-width:0}
+.sh{background:var(--nabz);color:#fff;height:75px;display:flex;align-items:center;padding:0 25px;gap:28px}
+.sh .big{font-size:40px;font-weight:200;letter-spacing:-.02em}
+.sh .f{font-size:13px;opacity:.85}
+.sh .v{font-size:19px;font-weight:500}
+.gp{height:50px;display:flex;align-items:center;gap:30px;padding:0 25px;border-bottom:1px solid var(--empty);font-size:16px}
+.gp span{display:flex;align-items:center;gap:8px}
+.gp b{font-size:22px;font-weight:300}
+.cx{display:grid;grid-template-columns:1fr 1fr;border-bottom:4px solid var(--nabz)}
+.cx > div{padding:12px 25px 14px}
+.cx > div + div{border-left:1px solid var(--empty)}
+.cx .k{font-size:13px;color:#3E5A53}
+.cx .v{font-size:20px;font-weight:700;line-height:1.25;margin-top:2px}
+.cx .qt{font-size:15px;font-style:italic;margin-top:2px}
+.tb{flex:1;display:flex;flex-direction:column}
+.th,.tr{display:grid;grid-template-columns:25px 195px 275px 1fr 150px;column-gap:15px;padding:0 25px;align-items:center}
+.th{height:30px;font-size:12px;color:#3E5A53}
+.tr{flex:1;border-top:1px solid var(--empty)}
+.tr .n{font-size:15px;font-weight:300}
+.tr .q{font-size:15px;line-height:1.25}
+.tr .a{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:700;line-height:1.2}
+.tr .x{font-size:15px;font-style:italic;line-height:1.3}
+.st{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;line-height:1.2}
+.st small{display:block;font-weight:400;font-size:12px}
+.tr.ai{background:#EAF4FA}
+.ait{display:flex;align-items:center;gap:6px;margin-top:4px;font-size:12px;font-weight:700;color:var(--nabz)}
+</style>
+</head>
+<body>
+<!-- glyph library: all drawn on a 24-unit square grid at 45/90 degrees -->
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="g-yes" viewBox="0 0 24 24"><path d="M3 12.5l6 6L21 6.5" fill="none" stroke="currentColor" stroke-width="4"/></symbol>
+    <symbol id="g-no" viewBox="0 0 24 24"><path d="M4 4l16 16M20 4L4 20" fill="none" stroke="currentColor" stroke-width="4"/></symbol>
+    <symbol id="g-dk" viewBox="0 0 24 24"><path d="M7 8a5 5 0 1 1 7 4.6c-1.4.6-2 1.4-2 3V16" fill="none" stroke="currentColor" stroke-width="3.6"/><rect x="10" y="19" width="4" height="4" fill="currentColor"/></symbol>
+    <symbol id="g-empty" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="4 3"/></symbol>
+    <symbol id="g-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="3"/><path d="M12 2.5a9.5 9.5 0 0 1 0 19z" fill="currentColor"/></symbol>
+    <symbol id="g-ai" viewBox="0 0 24 24"><path d="M12 1l11 11-11 11L1 12z" fill="currentColor"/></symbol>
+    <symbol id="g-flag" viewBox="0 0 24 24"><rect width="24" height="24" fill="currentColor"/><rect x="10" y="4" width="4" height="10" fill="#fff"/><rect x="10" y="16.5" width="4" height="4" fill="#fff"/></symbol>
+    <symbol id="g-pulse" viewBox="0 0 32 24"><path d="M0 14h8l3-10 5 16 4-12 2 6h10" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="miter"/></symbol>
+    <symbol id="g-replay" viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2.1-5" fill="none" stroke="currentColor" stroke-width="3"/><path d="M3 3v7h7z" fill="currentColor"/></symbol>
+  </defs>
+</svg>
+
+<div class="page">
+<section class="note">
+  <h1>Direction 3. Munich '72</h1>
+  <p>Sources: Otl Aicher's 1972 Munich Olympics identity (flat fields of light blue and green, no black and no red, pictograms built on a square grid at 45° and 90°, lowercase Univers), and Teenage Engineering's habit of giving each control one colour and one glyph that match on the device and on screen. Rules: <b>1.</b> Each colour means one thing everywhere, on the patient's phone and on the doctor's screen alike. Dark blue is Nabz speaking, light blue is the patient speaking, green is yes, orange is no, yellow is don't know and silver means nothing was said. <b>2.</b> Colour always arrives with a glyph and a word, never alone. <b>3.</b> Fields run edge to edge and sit on a 25-pixel module. There are no boxes inside boxes, no shadows and no rounded corners. <b>4.</b> Pictograms use only circles, squares and 45° or 90° strokes, and Aicher's dark green replaces black.</p>
+  <div class="key">
+    <span><i style="background:var(--nabz)"></i>Nabz speaking</span>
+    <span><i style="background:var(--you)"></i>Patient speaking</span>
+    <span><i style="background:var(--haan)"></i>Yes</span>
+    <span><i style="background:var(--nahi)"></i>No</span>
+    <span><i style="background:var(--pata)"></i>Don't know</span>
+    <span><i style="background:var(--empty)"></i>Nothing said</span>
+  </div>
+</section>
+
+<div class="phones">
+<!-- ============ M1 ============ -->
+<div>
+<div class="phone">
+  <div class="top">
+    <div class="logo"><svg width="30" height="22" style="color:var(--nabz)"><use href="#g-pulse"/></svg>nabz</div>
+    
+    <div class="replay"><svg width="26" height="26" style="color:#fff"><use href="#g-replay"/></svg>Phir se<br>suniye</div>
+  </div>
+  <div class="qf">
+    <div class="prog" aria-label="Question 3 of 5"><i class="d"></i><i class="d"></i><i class="n"></i><i></i><i></i><b>3 / 5</b></div>
+    <!-- pictogram: person feeling cold, arms crossed, 45/90 geometry -->
+    <svg class="pic" width="125" height="125" viewBox="0 0 100 100" fill="#fff">
+      <circle cx="40" cy="16" r="10"/>
+      <rect x="30" y="30" width="20" height="36"/>
+      <path d="M22 36l28 22-5 6-28-22z"/>
+      <path d="M58 36L30 58l5 6 28-22z"/>
+      <rect x="30" y="66" width="8" height="30"/><rect x="42" y="66" width="8" height="30"/>
+      <g stroke="#fff" stroke-width="4"><path d="M80 18v28M66 32h28M70 22l20 20M90 22L70 42"/></g>
+    </svg>
+    <div class="q">आपको ठंड<br>लगती है?</div>
+    <div class="r">Aapko thand lagti hai?</div>
+  </div>
+  <div class="lf" role="status">
+    <div class="h">
+      <!-- pictogram: head in profile with sound arcs going out -->
+      <svg width="62" height="50" viewBox="0 0 62 50" fill="var(--ink)">
+        <path d="M4 4h22l8 14-4 2v10h-6v16H4z"/>
+        <g fill="none" stroke="var(--ink)" stroke-width="4"><path d="M40 16a10 10 0 0 1 0 16"/><path d="M47 9a20 20 0 0 1 0 30"/><path d="M54 3a29 29 0 0 1 0 42"/></g>
+      </svg>
+      <div class="t">अब बोलिए<span>Ab boliye</span></div>
+    </div>
+    <div class="tx">"haan, raat ko…"</div>
+  </div>
+  <div class="af">
+    <div class="a y"><svg width="50" height="50" style="color:#fff"><use href="#g-yes"/></svg><div><div class="d">हाँ</div><div class="l">Haan</div></div></div>
+    <div class="a n"><svg width="50" height="50" style="color:#fff"><use href="#g-no"/></svg><div><div class="d">नहीं</div><div class="l">Nahi</div></div></div>
+    <div class="a p"><svg width="50" height="50" style="color:var(--ink)"><use href="#g-dk"/></svg><div><div class="d">पता नहीं</div><div class="l">Pata nahi</div></div></div>
+  </div>
+</div>
+<div class="cap"><b>M1</b> Question 3 of 5, Nabz is listening</div>
+</div>
+
+<!-- ============ M2 ============ -->
+<div>
+<div class="phone">
+  <div class="top">
+    <div class="logo"><svg width="30" height="22" style="color:var(--nabz)"><use href="#g-pulse"/></svg>nabz</div>
+    <div class="replay" style="margin-left:auto"><svg width="26" height="26" style="color:#fff"><use href="#g-replay"/></svg>Phir se<br>suniye</div>
+  </div>
+  <div class="hf"><div class="d">आपने बताया</div><div class="l">Aapne bataya</div></div>
+  <div class="rb">
+    <!-- row pictograms: blue, built on circles, squares, 45/90 strokes -->
+    <div class="ri"><svg width="40" height="40" viewBox="0 0 40 40" fill="var(--nabz)"><rect x="16" y="2" width="8" height="24"/><circle cx="20" cy="30" r="8"/></svg><div><div class="k">Takleef</div><div class="v">Teen din se bukhar</div></div><span></span></div>
+    <div class="ri"><svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="var(--nabz)" stroke-width="4"><circle cx="20" cy="20" r="16"/><path d="M20 9v11h9"/></svg><div><div class="k">Bukhar kab se</div><div class="v">Teen din</div></div><span></span></div>
+    <div class="ri"><svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="var(--nabz)" stroke-width="4"><path d="M2 28h8V12h10v16h10V12h8"/></svg><div><div class="k">Bukhar ka tarika</div><div class="v">Kabhi aata kabhi jaata</div></div><span></span></div>
+    <div class="ri"><svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="var(--nabz)" stroke-width="4"><path d="M20 3v34M3 20h34M8 8l24 24M32 8L8 32"/></svg><div><div class="k">Thand</div><div class="v">Haan, raat ko</div></div><svg width="30" height="30" style="color:var(--haan)"><use href="#g-yes"/></svg></div>
+    <div class="ri"><svg width="40" height="40" viewBox="0 0 40 40" fill="var(--nabz)"><circle cx="20" cy="6" r="5"/><rect x="15" y="13" width="10" height="13"/><path d="M15 14L5 24l3 3 7-7zM25 14l10 10-3 3-7-7z"/><rect x="15" y="26" width="4" height="13"/><rect x="21" y="26" width="4" height="13"/></svg><div><div class="k">Badan dard</div><div class="v">Thoda sa</div></div><span></span></div>
+    <div class="ri"><svg width="40" height="40" viewBox="0 0 40 40" fill="var(--nabz)"><rect x="3" y="8" width="34" height="22"/><rect x="7" y="12" width="11" height="8" fill="#fff"/><rect x="22" y="12" width="11" height="8" fill="#fff"/><circle cx="11" cy="33" r="4"/><circle cx="29" cy="33" r="4"/></svg><div><div class="k">Safar</div><div class="v">Nahi</div></div><svg width="30" height="30" style="color:var(--nahi)"><use href="#g-no"/></svg></div>
+    <div class="ri"><svg width="40" height="40" viewBox="0 0 40 40"><path d="M6 25L21 10a7.07 7.07 0 0 1 10 10L16 35A7.07 7.07 0 0 1 6 25z" fill="none" stroke="var(--nabz)" stroke-width="4"/><path d="M6 25l7.5-7.5 10 10L16 35A7.07 7.07 0 0 1 6 25z" fill="var(--nabz)"/></svg><div><div class="k">Dawai li</div><div class="v">Pata nahi, mummy ne di thi</div></div><svg width="30" height="30" style="color:#B89600"><use href="#g-dk"/></svg></div>
+  </div>
+  <div class="sf"><div class="d">सही है?<span>Sahi hai?</span></div></div>
+  <div class="acts">
+    <div class="act ok"><div class="row1"><svg width="32" height="32" style="color:#fff"><use href="#g-yes"/></svg>हाँ, सही है</div><small>Haan, sahi hai</small></div>
+    <div class="act ch"><div class="row1"><svg width="32" height="32" viewBox="0 0 24 24"><path d="M3 21l1.5-6L16 3.5l4.5 4.5L9 19.5z" fill="var(--ink)"/></svg>बदलो</div><small>Badlo</small></div>
+  </div>
+</div>
+<div class="cap"><b>M2</b> Read-back before the patient goes in</div>
+</div>
+</div>
+
+<!-- ============ D1 ============ -->
+<div class="desk">
+  <aside class="queue">
+    <div class="qh"><span>queue<span class="dev">कतार</span></span><span class="clk">10:42</span></div>
+    <div class="tk">
+      <div class="no">1</div>
+      <div><div class="c">"bukhar 3 din se"</div><div class="m"><span>18–40 F</span><span>waiting <b>24</b> min</span></div></div>
+    </div>
+    <div class="tk sel">
+      <div class="no">2</div>
+      <div><div class="c">"pet dard 2 din se"</div><div class="m"><span>41–60 M</span><span>waiting <b>17</b> min</span></div>
+      <div class="ret"><svg width="14" height="14" viewBox="0 0 24 24" style="color:#fff"><use href="#g-replay"/></svg>Returning patient</div></div>
+    </div>
+    <div class="tk">
+      <div class="no">3</div>
+      <div><div class="c">"seene mein dard; saans phoolna"</div><div class="m"><span>60+ M</span><span>waiting <b>6</b> min</span></div></div>
+      <div class="flag"><svg width="20" height="20" style="color:var(--ink)"><use href="#g-flag"/></svg>Red flag in the answers</div>
+    </div>
+    <div class="qf2">Always in token order. A flag never moves a patient up.</div>
+  </aside>
+
+  <main class="sum">
+    <div class="sh">
+      <div><div class="f">Token</div><div class="big">2</div></div>
+      <div><div class="f">Age</div><div class="v">41–60</div></div>
+      <div><div class="f">Sex</div><div class="v">Male</div></div>
+      <div><div class="f">Language</div><div class="v">Hindi</div></div>
+      <div><div class="f">Source</div><div class="v">Told by the patient</div></div>
+      <div><div class="f">Waiting</div><div class="v">17 min</div></div>
+    </div>
+    <div class="gp">
+      <span><svg width="20" height="20" style="color:#7D8689"><use href="#g-empty"/></svg><b>1</b> not asked</span>
+      <span><svg width="20" height="20" style="color:#B89600"><use href="#g-dk"/></svg><b>1</b> don't know</span>
+      <span><svg width="20" height="20" style="color:var(--ink)"><use href="#g-check"/></svg><b>1</b> needs check</span>
+    </div>
+    <div class="cx">
+      <div><div class="k">Complaint</div><div class="v">Pet dard 2 din se</div><div class="qt">"Pet mein dard hai, do din se. Khoon nahi aaya."</div></div>
+      <div><div class="k">Patient asked, from earlier visits</div><div class="v">"Pantoprazole khaane se pehle ya baad?"</div></div>
+    </div>
+    <div class="tb">
+      <div class="th"><span></span><span>Your question</span><span>Answer</span><span>Exact quote</span><span>Status</span></div>
+      <div class="tr"><span class="n">1</span><span class="q">Where is the stomach pain?</span><span class="a">Naabhi ke upar</span><span class="x">"Naabhi ke upar."</span><span></span></div>
+      <div class="tr"><span class="n">2</span><span class="q">Since when?</span><span class="a">do din</span><span class="x">"do din se" (from complaint)</span><span></span></div>
+      <div class="tr"><span class="n">3</span><span class="q">Related to food?</span><span class="a"><svg width="20" height="20" style="color:var(--haan)"><use href="#g-yes"/></svg>Haan, khane ke baad</span><span class="x">"Haan, khane ke baad."</span><span></span></div>
+      <div class="tr"><span class="n">4</span><span class="q">Any vomiting?</span><span class="a"><svg width="20" height="20" style="color:var(--haan)"><use href="#g-yes"/></svg>Ek baar</span><span class="x">"Ek baar."</span><span class="st"><svg width="20" height="20" style="color:var(--ink)"><use href="#g-check"/></svg>Needs check</span></div>
+      <div class="tr"><span class="n">5</span><span class="q">Blood in stool or vomit?</span><span class="a"><svg width="20" height="20" style="color:var(--nahi)"><use href="#g-no"/></svg>Nahi</span><span class="x">"Khoon nahi aaya."</span><span class="st"><svg width="20" height="20" style="color:var(--nahi)"><use href="#g-no"/></svg>Denied</span></div>
+      <div class="tr"><span class="n">6</span><span class="q">Painkillers taken?</span><span class="a"><svg width="20" height="20" style="color:var(--haan)"><use href="#g-yes"/></svg>Haan, Brufen li thi</span><span class="x">"Haan, Brufen li thi."</span><span></span></div>
+      <div class="tr"><span class="n">7</span><span class="q">Diabetes or BP?</span><span class="a"><svg width="20" height="20" style="color:#B89600"><use href="#g-dk"/></svg>Pata nahi</span><span class="x">"Pata nahi."</span><span class="st"><svg width="20" height="20" style="color:#B89600"><use href="#g-dk"/></svg>Don't know</span></div>
+      <div class="tr"><span class="n">8</span><span class="q">Medicine allergy?</span><span class="a" style="color:#7D8689">—</span><span class="x">—</span><span class="st"><svg width="20" height="20" style="color:#7D8689"><use href="#g-empty"/></svg><span>Not asked<small>No answer after 3 tries</small></span></span></div>
+      <div class="tr ai"><span class="n" style="color:var(--nabz)"><svg width="14" height="14" style="color:var(--nabz)"><use href="#g-ai"/></svg></span><span class="q">Does the pain wake you at night?<span class="ait"><svg width="11" height="11" style="color:var(--nabz)"><use href="#g-ai"/></svg>AI-suggested, not from your list</span></span><span class="a"><svg width="20" height="20" style="color:var(--nahi)"><use href="#g-no"/></svg>Nahi</span><span class="x">"Nahi, raat ko theek rehta hai."</span><span class="st"><svg width="20" height="20" style="color:var(--nahi)"><use href="#g-no"/></svg>Denied</span></div>
+    </div>
+  </main>
+</div>
+<div class="cap"><b>D1</b> Doctor desktop, 1280 × 800, token 2 selected</div>
+</div>
+</body>
+</html>
