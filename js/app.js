@@ -67,7 +67,28 @@ let noVoiceSink = () => {}; // the patient screen shows "no voice for this langu
 // Key = 2-letter language + '|' + the exact line. Anything without a clip (the patient's own words, prescriptions) uses the device voice.
 let clips = null, clipAudio = null;
 const clipsReady = fetch('voice/manifest.json').then(r => (r.ok ? r.json() : {})).catch(() => ({})).then(m => { clips = m; });
+const JESSICA = 'cgSgspJ2msm6clMCkdW9'; // the ElevenLabs voice the clips were made with
+const liveCache = new Map();
+let speechGen = 0;
+// Optional: with an ElevenLabs key in Settings, lines without a clip (read-back, prescriptions) use the same voice live.
+async function playLive(text, lang2) {
+  const s = getSettings(); if (!s.elevenKey) return false;
+  const gen = speechGen, say = spokenText(text, lang2), ck = lang2 + '|' + say;
+  try {
+    let url = liveCache.get(ck);
+    if (!url) {
+      const r = await fetchTimeout('tts/v1/text-to-speech/' + (s.elevenVoice || JESSICA) + '?output_format=mp3_44100_64', {
+        method: 'POST', headers: { 'xi-api-key': s.elevenKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: say, model_id: 'eleven_v3', language_code: lang2 }) }, 12000);
+      if (!r.ok) return false;
+      url = URL.createObjectURL(await r.blob()); liveCache.set(ck, url);
+    }
+    if (gen !== speechGen) return true; // interrupted (e.g. "Bolna hai") while fetching: stay silent
+    return await playClip(url);
+  } catch (e) { return false; }
+}
 function stopSpeech() {
+  speechGen++;
   if (clipAudio) { const a = clipAudio; clipAudio = null; a.pause(); a.dispatchEvent(new Event('ended')); }
   if ('speechSynthesis' in window) speechSynthesis.cancel();
 }
@@ -85,6 +106,7 @@ async function speak(text, lang, o) {
   await clipsReady;
   const clip = !o.pitch && clips && clips[(o.code || langCode(lang)).slice(0, 2) + '|' + String(text).trim()];
   if (clip) { stopSpeech(); if (await playClip(clip)) return; }
+  else if (!o.pitch) { stopSpeech(); if (await playLive(text, (o.code || langCode(lang)).slice(0, 2))) return; }
   if (!('speechSynthesis' in window)) { await new Promise(r => setTimeout(r, 600)); return; }
   await voicesReady();
   const code = o.code || langCode(lang), v = voiceFor(code);
@@ -455,6 +477,7 @@ function tabSettings(rerender) {
   const stat = (on, offText, onText) => h('p', { class: on ? 'badge ok' : 'badge check' }, on ? onText : offText);
   return [h('h1', { class: 'page-title' }, 'Settings'), h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Keys are stored only in this browser (localStorage) and are sent only with the request that needs them. Nabz works fully without any key.'),
     h('h3', {}, 'Wispr Flow speech-to-text'), stat(!!s.wisprKey, 'Wispr key not set: using browser speech', 'Wispr key set'), field('wisprKey', 'Wispr API key', '', 'password'),
+    h('h3', {}, 'Live voice (ElevenLabs)'), stat(!!s.elevenKey, 'ElevenLabs key not set: read-back uses the device voice', 'ElevenLabs key set: read-back uses the Nabz voice'), field('elevenKey', 'ElevenLabs API key (Text to Speech access)', '', 'password'),
     h('h3', {}, 'AI model (Claude)'), stat(!!s.llmKey, 'AI key not set: using keyword matching', 'AI key set'), field('llmKey', 'AI API key', '', 'password'), field('llmModel', 'Model', 'claude-haiku-4-5'),
     h('button', { class: 'primary', onclick: () => { const o = {}; Object.keys(f).forEach(k => { o[k] = f[k].value.trim(); }); setSettings(o); stt.wisprFailures = 0; stt.webSpeechFailures = 0; rerender(); } }, 'Save'), msg),
   voicesCard(),

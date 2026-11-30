@@ -44,6 +44,7 @@ There are no keys and no `.env` file needed. API keys are optional (see "Keys").
   - the read-back of the patient's own words
   - prescriptions
   - AI-suggested questions
+- **Optional live voice:** with an ElevenLabs key in Settings (stored only in this browser, sent only to ElevenLabs via nginx's `/tts/`), lines without a clip are spoken live in the same voice. Without a key, the device voice is used.
 - If the device has no voice for a language, Nabz says so on screen and the patient reads instead.
   - Marathi falls back to a Hindi voice, since both use Devanagari.
   - Hindi is sent to the voice in Devanagari, while the screen stays in Roman Hindi.
