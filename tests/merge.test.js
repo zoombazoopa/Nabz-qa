@@ -71,5 +71,40 @@ test('touch helpers stamp updatedAt', () => {
   const p = touchStamp({ id: 'A' }, 123); eq(p.updatedAt, 123);
 });
 
+// ---------- deletes (tombstones) and clinic-wide reset ----------
+test('delete on A stays deleted when merged with stale B (both directions)', () => {
+  const stale = { ...E(), patients: [pt('A', 1, 10)], tokenCounter: 1 };
+  const del = deletePatient({ ...E(), patients: [pt('A', 1, 10)], tokenCounter: 1 }, 'A', 50);
+  eq(del.patients.length, 0);
+  eq(mergeDb(del, stale).patients.length, 0); eq(mergeDb(stale, del).patients.length, 0);
+});
+test('a patient changed after the delete stamp survives', () => {
+  const del = deletePatient({ ...E(), patients: [pt('A', 1, 10)] }, 'A', 50);
+  eq(mergeDb(del, { ...E(), patients: [pt('A', 1, 80)] }).patients.length, 1);
+});
+test('tombstone equal to updatedAt drops the patient', () => {
+  eq(mergeDb({ ...E(), deleted: { patients: { A: 10 } } }, { ...E(), patients: [pt('A', 1, 10)] }).patients.length, 0);
+});
+test('tombstones union and keep the later stamp', () => {
+  const m = mergeDb({ ...E(), deleted: { patients: { A: 5, B: 9 } } }, { ...E(), deleted: { patients: { A: 7 } } });
+  eq(m.deleted.patients, { A: 7, B: 9 });
+});
+test('delete is commutative and idempotent', () => {
+  const a = deletePatient({ ...E(), patients: [pt('A', 1, 10), pt('B', 2, 10)] }, 'A', 50), b = { ...E(), patients: [pt('A', 1, 10), pt('C', 3, 10)] };
+  eq(canonical(mergeDb(a, b)), canonical(mergeDb(b, a))); eq(canonical(mergeDb(mergeDb(a, b), b)), canonical(mergeDb(a, b)));
+});
+test('reset clears older patients, log and rx, keeps newer ones', () => {
+  const stale = { ...E(), patients: [pt('A', 1, 10), pt('N', 2, 200)], nurseLog: [{ patientId: 'A', action: 'see_earlier', at: 20 }, { patientId: 'N', action: 'see_earlier', at: 300 }], rx: { '1': { text: 'x', updatedAt: 30 }, '2': { text: 'y', updatedAt: 250 } }, tokenCounter: 2 };
+  const m = mergeDb(resetDb({ ...E(), tokenCounter: 2 }, 100), stale);
+  eq(m.patients.map(p => p.id), ['N']); eq(m.nurseLog.map(l => l.at), [300]); eq(Object.keys(m.rx), ['2']);
+  eq(canonical(m), canonical(mergeDb(stale, resetDb({ ...E(), tokenCounter: 2 }, 100))));
+});
+test('tokens never repeat after a reset', () => {
+  const r = resetDb({ ...E(), patients: [pt('A', 7, 10)], tokenCounter: 7 }, 100);
+  eq(r.patients.length, 0); eq(r.tokenCounter, 7);
+  eq(mergeDb(r, { ...E(), patients: [pt('A', 7, 10)], tokenCounter: 7 }).tokenCounter, 7);
+  eq(allocateToken(r), 8);
+});
+
 print('MERGE PASS ' + __pass + '  FAIL ' + __fail);
 if (__fail) throw new Error('merge tests failed');

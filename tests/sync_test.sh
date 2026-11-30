@@ -31,5 +31,15 @@ check "SSE announces the version on connect and on change" "$(grep -c '^event: v
 kill $SSE 2>/dev/null; wait $SSE 2>/dev/null
 check "no patient data in server log" "$(grep -c 'patients' "$DIR/server.log")" "0"
 check "state persisted to file" "$(python3 -c "import json;print(len(json.load(open('$DIR/clinic.json'))['db']['patients']))")" "3"
+ids() { curl -s $URL/state | js "sorted(p['id'] for p in d['db']['patients'])"; }
+curl -s -X POST -d '{"db":{"deleted":{"patients":{"A":100}}}}' $URL/state >/dev/null
+check "tombstone removes patient A" "$(ids)" "['B', 'C']"
+curl -s -X POST -d "$P1" $URL/state >/dev/null
+check "stale device re-posting A does not resurrect it" "$(ids)" "['B', 'C']"
+curl -s -X POST -d '{"db":{"patients":[{"id":"N","token":50,"updatedAt":5000}],"resetAt":1000}}' $URL/state >/dev/null
+check "reset drops older patients, keeps newer" "$(ids)" "['N']"
+curl -s -X POST -d "$P2" $URL/state >/dev/null
+check "stale post after reset stays cleared" "$(ids)" "['N']"
+check "tokenCounter survives reset" "$(curl -s -X POST -d '{}' $URL/token | js "d['token'] > 50")" "True"
 [ $fail = 0 ] && echo "SYNC PASS" || echo "SYNC FAIL"
 exit $fail

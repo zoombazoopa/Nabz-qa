@@ -332,6 +332,15 @@ export function canonical(v) {
   if (v && typeof v === 'object') return '{' + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}';
   return JSON.stringify(v === undefined ? null : v);
 }
+// Deletes must survive a merge with a stale copy: a tombstone (deleted.patients[id] = ms) beats any patient not changed after it,
+// and resetAt (clinic-wide "delete all") drops every patient, nurse-log entry and rx last touched at or before it.
+export function deletePatient(db, id, now) {
+  const t = now != null ? now : Date.now();
+  return { ...db, patients: (db.patients || []).filter(p => p.id !== id), deleted: { ...(db.deleted || {}), patients: { ...((db.deleted || {}).patients || {}), [id]: t } } };
+}
+export function resetDb(db, now) { // keeps tokenCounter (and the bank/phrases) so token numbers never repeat
+  return { ...db, patients: [], nurseLog: [], rx: {}, resetAt: now != null ? now : Date.now() };
+}
 export function touchStamp(obj, now) { obj.updatedAt = now != null ? now : Date.now(); return obj; }
 function newer(x, y) { // true when x should win over y
   const sx = Number(x && x.updatedAt) || 0, sy = Number(y && y.updatedAt) || 0;
@@ -362,6 +371,16 @@ export function mergeDb(a, b) {
   out.bank = bs.bank; out.bankUpdatedAt = Math.max(Number(a.bankUpdatedAt) || 0, Number(b.bankUpdatedAt) || 0);
   out.phrases = ps.phrases; out.proposals = ps.proposals || []; out.phrasesUpdatedAt = Math.max(Number(a.phrasesUpdatedAt) || 0, Number(b.phrasesUpdatedAt) || 0);
   out.tokenCounter = Math.max(Number(a.tokenCounter) || 0, Number(b.tokenCounter) || 0);
+  const tomb = {}, ta = (a.deleted || {}).patients || {}, tb = (b.deleted || {}).patients || {};
+  Object.keys(ta).concat(Object.keys(tb)).forEach(k => { tomb[k] = Math.max(Number(ta[k]) || 0, Number(tb[k]) || 0); });
+  const resetAt = Math.max(Number(a.resetAt) || 0, Number(b.resetAt) || 0);
+  if (Object.keys(tomb).length) out.deleted = { ...(b.deleted || {}), ...(a.deleted || {}), patients: tomb }; else delete out.deleted;
+  if (resetAt) out.resetAt = resetAt; else delete out.resetAt;
+  out.patients = out.patients.filter(p => !(p.id in tomb && tomb[p.id] >= (Number(p.updatedAt) || 0)) && !(resetAt && (Number(p.updatedAt) || 0) <= resetAt));
+  if (resetAt) {
+    out.nurseLog = out.nurseLog.filter(l => (Number(l.at) || 0) > resetAt);
+    Object.keys(out.rx).forEach(k => { if ((Number(out.rx[k] && out.rx[k].updatedAt) || 0) <= resetAt) delete out.rx[k]; });
+  }
   return out;
 }
 

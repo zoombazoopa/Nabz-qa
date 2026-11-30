@@ -6,7 +6,7 @@ import {
   buildDoctorQueue, buildSummary, markLineIncorrect, buildNurseAlerts, recordNurseAction,
   proposeMissedRedFlag, approveRedFlagProposal, addRedFlagPhrase, questionText, extractMedicines,
   allocateToken, chooseVoice, downsampleBuffer, encodeWav, bytesToBase64, buildWisprRequest, parseWisprResponse,
-  answerOptions, readbackOptions, releasedPrescription, progressOf, joinSpeechResults, NURSE_ACTION_INFO, canonical, touchStamp,
+  answerOptions, readbackOptions, releasedPrescription, progressOf, joinSpeechResults, NURSE_ACTION_INFO, canonical, touchStamp, deletePatient, resetDb,
 } from './core.js';
 import { startSync, notifySaved, fetchToken, isOn as syncOn } from './sync.js';
 import { LANGS, STR, YNK, RED_FLAG_SEEDS, BANK_SEED, DEMO_SCRIPTS, AGE_BANDS, SEX_OPTIONS } from './data.js';
@@ -497,7 +497,7 @@ function patientView() {
         for (const g of r2.effects) if (g.type === 'speak') { lastSay = g.text; lastSpoken = g.text; render(); phase('SPEECH_STARTED'); render(); await speak(g.text, L()); phase('SPEECH_ENDED'); }
       }
       else if (f.type === 'save') { db.patients = db.patients.filter(p => p.id !== st.id).concat([touchStamp(clone(st))]); saveDb(); }
-      else if (f.type === 'delete_all') { db.patients = db.patients.filter(p => p.id !== st.id); saveDb(); }
+      else if (f.type === 'delete_all') { if (db.patients.some(p => p.id === st.id)) { db = deletePatient(db, st.id); saveDb(); } } // a discard before submit never stored anything
     }
     skipSpeech = false; setStatus(''); if (st.phase !== 'idle') phase('SPEECH_ENDED'); render();
   }
@@ -643,7 +643,7 @@ function tabSettings(rerender) {
     h('h3', {}, 'AI model (Claude)'), stat(!!s.llmKey, 'AI key not set: using keyword matching', 'AI key set'), field('llmKey', 'AI API key', '', 'password'), field('llmModel', 'Model', 'claude-haiku-4-5'),
     h('button', { class: 'primary', onclick: () => { const o = {}; Object.keys(f).forEach(k => { o[k] = f[k].value.trim(); }); setSettings(o); stt.wisprFailures = 0; stt.webSpeechFailures = 0; rerender(); } }, 'Save'), msg),
   voicesCard(),
-  h('div', { class: 'card' }, h('h3', {}, 'Data'), h('button', { class: 'danger', onclick: () => { if (confirm('Delete all Nabz data in this browser?')) { localStorage.removeItem(DBK); db = loadDb(); start(); } } }, 'Delete all data'))];
+  h('div', { class: 'card' }, h('h3', {}, 'Data'), h('button', { class: 'danger', onclick: () => { if (confirm('Delete all Nabz data in this browser?')) { const keep = db.tokenCounter || 0; localStorage.removeItem(DBK); db = resetDb(loadDb()); db.tokenCounter = keep; saveDb(); start(); } } }, 'Delete all data'))];
 }
 
 function voicesCard() {
@@ -732,7 +732,7 @@ function tabDemo(rerender) {
     btn.disabled = false; saveDb();
   };
   return [h('h1', { class: 'page-title' }, 'Demo'), h('p', { class: 'muted lede' }, 'Plays the fever patient (age and sex skipped), the stomach-pain patient (41\u201360, M; "Khoon nahi aaya": no flag) and a family member (60+, M) ("seene mein dard, saans phool rahi": flag). Results appear in Queue (and as staff alerts) like real patients.'), h('div', { class: 'row' }, btn,
-    h('button', { onclick: () => { db.patients = db.patients.filter(p => !p.demo); saveDb(); rerender(); } }, 'Remove demo patients')), log];
+    h('button', { onclick: () => { db.patients.filter(p => p.demo).forEach(p => { db = deletePatient(db, p.id); }); saveDb(); rerender(); } }, 'Remove demo patients')), log];
 }
 
 start();

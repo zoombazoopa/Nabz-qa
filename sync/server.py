@@ -81,6 +81,27 @@ def merge_db(a, b):
     out['proposals'] = ps.get('proposals') or []
     out['phrasesUpdatedAt'] = max(num(a.get('phrasesUpdatedAt')), num(b.get('phrasesUpdatedAt')))
     out['tokenCounter'] = max(num(a.get('tokenCounter')), num(b.get('tokenCounter')))
+    # tombstones and clinic-wide reset (same rules as mergeDb in js/core.js)
+    da, db_ = (a.get('deleted') or {}).get('patients') or {}, (b.get('deleted') or {}).get('patients') or {}
+    tomb = {k: max(num(da.get(k)), num(db_.get(k))) for k in set(da) | set(db_)}
+    reset_at = max(num(a.get('resetAt')), num(b.get('resetAt')))
+    if tomb:
+        d = dict(b.get('deleted') or {})
+        d.update(a.get('deleted') or {})
+        d['patients'] = tomb
+        out['deleted'] = d
+    else:
+        out.pop('deleted', None)
+    if reset_at:
+        out['resetAt'] = reset_at
+    else:
+        out.pop('resetAt', None)
+    out['patients'] = [p for p in out['patients']
+                       if not (p.get('id') in tomb and tomb[p.get('id')] >= num(p.get('updatedAt')))
+                       and not (reset_at and num(p.get('updatedAt')) <= reset_at)]
+    if reset_at:
+        out['nurseLog'] = [l for l in out['nurseLog'] if num(l.get('at')) > reset_at]
+        out['rx'] = {k: v for k, v in out['rx'].items() if num((v or {}).get('updatedAt') if isinstance(v, dict) else 0) > reset_at}
     return out
 
 
