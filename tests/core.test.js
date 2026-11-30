@@ -1232,5 +1232,8 @@ test('chest complaint with a duration answers since-when (c1)', () => { const a 
 
 test('open-question row shows the patient words as the answer', () => { const tx = 'Pet mein dard hai\nThoda sar dard bhi hai.'; const p = { id: 'P-open', token: 1, lang: 'hi', transcript: [{ text: 'Pet mein dard hai' }, { text: 'Thoda sar dard bhi hai.' }], plan: [openPlanItem()], answers: { [OPEN_QUESTION.id]: { status: 'said', quote: 'Thoda sar dard bhi hai.' } } }; const s = buildSummary(p, BANK_SEED); const row = s.lines.find(l => l.source === 'open'); ok(row, 'no open row'); eq(row.cleaned, 'Thoda sar dard bhi hai'); });
 
+test('Devanagari duration answers since-when (stomach, chest)', () => { const a = keywordAnswers('पेट में दर्द है, दो दिन से। खून नहीं आया।', BANK_SEED, ['Stomach pain']); ok(a.some(x => x.bankId === 's2' && x.quote === 'दो दिन से'), JSON.stringify(a)); const c = keywordAnswers('भाई को दो दिन से सीने में दर्द है', BANK_SEED, ['Chest / breathing']); ok(c.some(x => x.bankId === 'c1'), JSON.stringify(c)); });
+test('Devanagari yes is a yes in the clean answer', () => eq(cleanAnswer(BANK_SEED.find(q => q.id === 's3'), 'हाँ, खाने के बाद बढ़ता है', 'hi').status, 'yes'));
+
 print('PASS ' + __pass + '  FAIL ' + __fail);
 if (__fail) throw new Error('tests failed');

@@ -431,6 +431,7 @@ export function fallbackPlan(bank, answeredIds, max, topics) {
 }
 // No-LLM extraction: bank questions the complaint already answers. Every quote is an exact substring of the text.
 const DUR_RE = /\b(?:ek|do|teen|char|chaar|paanch|panch|chhe|saat|aath|nau|das|\d+)\s+(?:din|dino|hafte|hafta|mahine|mahina)\s+se\b/i;
+const DUR_RE_DEV = /(?:एक|दो|तीन|चार|पांच|पाँच|छह|छः|सात|आठ|नौ|दस|[0-9०-९]+)\s+(?:दिन|दिनों|हफ्ते|हफ़्ते|हफ्ता|हफ़्ता|महीने|महीना)\s+से/; // Chrome's Hindi recognition writes Devanagari
 export function keywordAnswers(text, bank, onlyTopics) { // onlyTopics (array): answer only questions of those topics (the patient flow always passes it)
   const src = String(text || ''), out = [], topics = detectTopics(src, bank), allowed = onlyTopics ? new Set(topicPool(bank, onlyTopics).map(q => q.id)) : null;
   const ids = new Set((bank || []).filter(q => q.status === 'approved' && (!allowed || allowed.has(q.id))).map(q => q.id));
@@ -443,9 +444,9 @@ export function keywordAnswers(text, bank, onlyTopics) { // onlyTopics (array): 
   add('s5', 'denied', /\bkhoon\s+(?:nahi|nahin|nhi)(?:\s+aaya)?(?!\s+(?:ruk|ruka|band|beh|bah))/i);
   add('s5', 'denied', /खून\s+नहीं(?:\s+आया)?(?!\s+(?:रुक|बंद))/);
   const topic = topics.length === 1 ? topics[0] : null;
-  if (topic === 'Stomach pain') add('s2', 'said', DUR_RE);
-  if (topic === 'Fever') add('f1', 'said', DUR_RE);
-  if (topic === 'Chest / breathing') add('c1', 'said', DUR_RE);
+  if (topic === 'Stomach pain') { add('s2', 'said', DUR_RE); add('s2', 'said', DUR_RE_DEV); }
+  if (topic === 'Fever') { add('f1', 'said', DUR_RE); add('f1', 'said', DUR_RE_DEV); }
+  if (topic === 'Chest / breathing') { add('c1', 'said', DUR_RE); add('c1', 'said', DUR_RE_DEV); }
   add('f2', 'said', /\bkabhi\s+aata(?:\s+hai)?[\s,-]+(?:kabhi\s+)?jaata(?:\s+hai)?/i);
   return out;
 }
