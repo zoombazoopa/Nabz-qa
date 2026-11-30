@@ -321,6 +321,51 @@ export function allocateToken(db) {
 }
 
 // =====================================================================
+// CLINIC SYNC: merging two copies of the db (this device and the clinic server).
+// Rules (mirrored in sync/server.py; keep them identical):
+//   patients: union by id, later updatedAt wins.  nurseLog: union by (patientId, action, at), sorted by at.
+//   rx: per token, later updatedAt wins.  bank / phrases(+proposals): the side with the later bankUpdatedAt / phrasesUpdatedAt.
+//   tokenCounter: max.  Equal stamps break ties by canonical JSON, so merge(a,b) equals merge(b,a).
+// =====================================================================
+export function canonical(v) {
+  if (Array.isArray(v)) return '[' + v.map(canonical).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).sort().filter(k => v[k] !== undefined).map(k => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}';
+  return JSON.stringify(v === undefined ? null : v);
+}
+export function touchStamp(obj, now) { obj.updatedAt = now != null ? now : Date.now(); return obj; }
+function newer(x, y) { // true when x should win over y
+  const sx = Number(x && x.updatedAt) || 0, sy = Number(y && y.updatedAt) || 0;
+  return sx !== sy ? sx > sy : canonical(x) >= canonical(y);
+}
+function pickSide(a, b, ak, bk, stamp) { // whole-section choice by stamp; a missing section always loses
+  if (a[ak] == null) return b; if (b[ak] == null) return a;
+  const sa = Number(a[stamp]) || 0, sb = Number(b[stamp]) || 0;
+  return sa !== sb ? (sa > sb ? a : b) : (canonical(a[ak]) >= canonical(b[ak]) ? a : b);
+}
+export function mergeDb(a, b) {
+  if (!a) return b ? JSON.parse(JSON.stringify(b)) : b;
+  if (!b) return JSON.parse(JSON.stringify(a));
+  a = JSON.parse(JSON.stringify(a)); b = JSON.parse(JSON.stringify(b));
+  const out = { ...b, ...a };
+  const byId = new Map();
+  (a.patients || []).concat(b.patients || []).forEach(p => { const cur = byId.get(p.id); byId.set(p.id, !cur || newer(p, cur) ? p : cur); });
+  out.patients = Array.from(byId.values()).sort((x, y) => (String(x.id) < String(y.id) ? -1 : String(x.id) > String(y.id) ? 1 : 0));
+  const logKey = l => [l.patientId, l.action, l.at].join('|'), seen = new Map();
+  (a.nurseLog || []).concat(b.nurseLog || []).forEach(l => { if (!seen.has(logKey(l))) seen.set(logKey(l), l); });
+  out.nurseLog = Array.from(seen.entries()).sort((x, y) => (Number(x[1].at) - Number(y[1].at)) || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)).map(e => e[1]);
+  out.rx = {};
+  Object.keys(a.rx || {}).concat(Object.keys(b.rx || {})).forEach(k => {
+    const x = (a.rx || {})[k], y = (b.rx || {})[k];
+    out.rx[k] = x === undefined ? y : y === undefined ? x : (newer(x, y) ? x : y);
+  });
+  const bs = pickSide(a, b, 'bank', 'bank', 'bankUpdatedAt'), ps = pickSide(a, b, 'phrases', 'phrases', 'phrasesUpdatedAt');
+  out.bank = bs.bank; out.bankUpdatedAt = Math.max(Number(a.bankUpdatedAt) || 0, Number(b.bankUpdatedAt) || 0);
+  out.phrases = ps.phrases; out.proposals = ps.proposals || []; out.phrasesUpdatedAt = Math.max(Number(a.phrasesUpdatedAt) || 0, Number(b.phrasesUpdatedAt) || 0);
+  out.tokenCounter = Math.max(Number(a.tokenCounter) || 0, Number(b.tokenCounter) || 0);
+  return out;
+}
+
+// =====================================================================
 // MEDICINES: extraction, translation check, "Needs check"
 // =====================================================================
 const RX_MARKERS = ['tab', 'tablet', 'tabs', 'cap', 'capsule', 'syp', 'syrup', 'inj', 'injection', 'drops', 'oint', 'ointment'];
