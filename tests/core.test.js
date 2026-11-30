@@ -269,10 +269,53 @@ test('readback reply', () => {
   const r = interpretReadbackReply('Nahi, do din se'); eq(r.kind, 'correct'); eq(r.replacement, 'do din se');
   eq(interpretReadbackReply('hmm kuch').kind, 'unclear');
 });
-test('readback text', () => {
-  const t = buildReadback([{ quote: 'teen din se bukhar' }, { quote: 'raat ko thand' }], 'hi', 'self');
-  eq(t, 'Aapne kaha: teen din se bukhar, raat ko thand. Sahi hai?');
+test('readback text: label, clean answer, skips not asked', () => {
+  const E = [{ key: 'complaint', label: 'Takleef', quote: 'bukhar 3 din se', complaint: true },
+    { key: 'f1', label: 'Bukhar kab se', qtext: '{S} bukhar kab se hai?', quote: 'Teen din se', status: 'said' },
+    { key: 'f3', label: 'Thand', qtext: '{S} thand lagti hai?', quote: 'Haan, raat ko thand lagti hai', status: 'said' },
+    { key: 'f4', label: 'Badan dard', qtext: 'Badan mein dard hai?', status: 'not_asked' }];
+  eq(buildReadback(E, 'hi', 'self'), 'Aapne kaha: Takleef, bukhar 3 din se. Bukhar kab se, Teen din. Thand, Haan, raat ko. Sahi hai?');
+  eq(readbackRows(E, 'hi').map(r => [r.label, r.line, !!r.skipped]),
+    [['Takleef', 'bukhar 3 din se', false], ['Bukhar kab se', 'Teen din', false], ['Thand', 'Haan, raat ko', false], ['Badan dard', '', true]]);
 });
+
+// ---------- CLEAN ANSWERS ----------
+const QF3 = '{S} thand lagti hai?';
+const CA = (q, a, l) => answerLine(cleanAnswer(q, a, l || 'hi'), l || 'hi');
+test('clean: yes + detail minus question words', () => eq(CA(QF3, 'Haan, raat ko thand lagti hai'), 'Haan, raat ko'));
+test('clean: repeats collapse', () => eq(CA(QF3, 'haan haan'), 'Haan'));
+test('clean: dont know keeps detail', () => eq(CA('Koi dawai li hai?', 'Pata nahi, mummy ne di thi'), 'Pata nahi, mummy ne di thi'));
+test('clean: detail only', () => { eq(CA('Badan mein dard hai?', 'Thoda sa'), 'Thoda sa'); eq(cleanAnswer('Badan mein dard hai?', 'Thoda sa', 'hi').status, 'said'); });
+test('clean: nahi with period', () => { eq(CA(QF3, 'Nahi.'), 'Nahi'); eq(cleanAnswer(QF3, 'nahi nahi', 'hi'), { status: 'no', detail: '' }); });
+test('clean: complaint-derived quote', () => eq(cleanAnswer('{S} bukhar kab se hai?', 'teen din se bukhar', 'hi'), { status: 'said', detail: 'teen din' }));
+test('clean: fillers and ji dropped', () => eq(CA('Ulti hui hai?', 'Accha, haan ji, do baar'), 'Haan, do baar'));
+test('clean: no denied in the middle of the answer', () => eq(CA('Potty ya ulti mein khoon aaya?', 'Khoon nahi aaya'), 'Nahi'));
+test('clean: correction keeps original spelling and case', () => eq(cleanAnswer('Aapko bukhar kab se hai?', 'Do din se', 'hi').detail, 'Do din'));
+test('clean: english lines', () => { eq(CA('Is there any body pain?', 'Yes, a little', 'en'), 'Yes, a little'); eq(CA('x', "I don't know", 'en'), "Don't know, I"); });
+test('clean: every detail word is from the original answer', () => {
+  ['Haan, raat ko thand lagti hai', 'Pata nahi, mummy ne di thi', 'accha toh teen din se, matlab bukhar', 'Nahi, do din se', 'umm haan haan thoda sa'].forEach(a => {
+    const d = words(cleanAnswer(QF3, a, 'hi').detail), src = words(a); d.forEach(w => ok(src.indexOf(w) >= 0, w + ' not in ' + a));
+  });
+});
+test('clean: marathi status words from YNK', () => eq(CA('{S} थंडी वाजते का?', 'होय, रात्री', 'mr'), 'होय, रात्री'));
+test('clean: question object works', () => eq(CA(BANK.find(q => q.id === 'f3'), 'Haan, raat ko thand lagti hai'), 'Haan, raat ko'));
+test('labels: every bank question has all 5 languages', () => BANK_SEED.forEach(q => ['hi', 'mr', 'te', 'bn', 'en'].forEach(l => ok(q.label && q.label[l], q.id + ' ' + l))));
+test('label: AI question falls back to its text', () => eq(questionLabel({ id: 'ai1', text: 'Kya pasina aa raha hai?' }, 'hi', 'self'), 'Kya pasina aa raha hai?'));
+test('label: bank label by language', () => { eq(questionLabel(BANK.find(q => q.id === 'f1'), 'hi', 'self'), 'Bukhar kab se'); eq(questionLabel(BANK.find(q => q.id === 'f1'), 'en', 'self'), 'Fever since'); });
+test('STR: noVoice and complaintLabel in every language', () => ['hi', 'mr', 'te', 'bn', 'en'].forEach(l => ok(STR[l].noVoice && STR[l].complaintLabel, l)));
+// ---------- VOICE CHOICE ----------
+const MAC = [{ name: 'Lekha', lang: 'hi_IN' }, { name: 'Piya', lang: 'bn_IN' }, { name: 'Geeta', lang: 'te_IN' }, { name: 'Rishi', lang: 'en_IN' }, { name: 'Aman', lang: 'en_IN' }, { name: 'Tara', lang: 'en_IN' }];
+const GOOGLE_HI = { name: 'Google \u0939\u093f\u0928\u094d\u0926\u0940', lang: 'hi-IN' };
+test('voice: exact lang, underscore or dash', () => { eq(chooseVoice(MAC, 'bn-IN').name, 'Piya'); eq(chooseVoice(MAC, 'te_IN').name, 'Geeta'); eq(chooseVoice(MAC, 'hi-IN').name, 'Lekha'); });
+test('voice: Google voice preferred for exact lang', () => { eq(chooseVoice(MAC.concat([GOOGLE_HI]), 'hi-IN').name, GOOGLE_HI.name); eq(chooseVoice(MAC.concat([GOOGLE_HI]), 'bn-IN').name, 'Piya'); });
+test('voice: Marathi falls back to Hindi (Google first), never to English', () => {
+  eq(chooseVoice(MAC, 'mr-IN').name, 'Lekha'); eq(chooseVoice(MAC.concat([GOOGLE_HI]), 'mr-IN').name, GOOGLE_HI.name);
+  eq(chooseVoice(MAC.filter(v => v.lang !== 'hi_IN'), 'mr-IN'), null);
+});
+test('voice: same 2-letter language other region', () => eq(chooseVoice([{ name: 'Bengali BD', lang: 'bn-BD' }], 'bn-IN').name, 'Bengali BD'));
+test('voice: exact beats same-language other region', () => eq(chooseVoice([{ name: 'BD', lang: 'bn-BD' }, { name: 'IN', lang: 'bn-IN' }], 'bn-IN').name, 'IN'));
+test('voice: none -> null (empty list, no match)', () => { eq(chooseVoice([], 'bn-IN'), null); eq(chooseVoice([{ name: 'Rishi', lang: 'en-IN' }], 'te-IN'), null); eq(chooseVoice(MAC, 'xx'), null); });
+test('voice: Hindi never falls back to Marathi', () => eq(chooseVoice([{ name: 'M', lang: 'mr-IN' }], 'hi-IN'), null));
 
 // ---------- PATIENT FLOW ----------
 function run(events, ctx) {
@@ -551,6 +594,26 @@ test('spoken hi: every Hindi bank question fully converted', () => {
   BANK_SEED.forEach(q => [q.text.hi, (q.simple || {}).hi].filter(Boolean).forEach(t => {
     const left = spokenText(t.replace('{S}', 'Aapko'), 'hi').match(/[A-Za-z]+/g); ok(!left, q.id + ' left Roman: ' + left);
   }));
+});
+
+test('flow: readback shows clean rows, speaks a sequence', () => {
+  const r = run(startEv.concat([
+    { type: 'UTTERANCE', text: 'Teen din se bukhar hai, kabhi aata kabhi jaata' }, { type: 'LLM_RESULT', raw: FEVER_LLM },
+    { type: 'UTTERANCE', text: 'Haan, raat ko thand lagti hai' }, { type: 'UTTERANCE', text: 'Pata nahi' }, { type: 'UTTERANCE', text: 'Nahi' }]));
+  const rb = r.fx.filter(f => f.kind === 'readback').pop();
+  eq(rb.rows[0].label, 'Takleef'); eq(rb.rows[0].line, 'Teen din se bukhar hai, kabhi aata kabhi jaata');
+  eq(rb.rows.find(x => x.label === 'Thand').line, 'Haan, raat ko'); eq(rb.rows.find(x => x.label === 'Badan dard').line, 'Pata nahi');
+  eq(rb.rows.find(x => x.label === 'Safar').line, 'Nahi');
+  ok(rb.text.indexOf('Thand, Haan, raat ko.') > 0); ok(/Sahi hai\?$/.test(rb.text));
+});
+
+test('summary: cleaned answer added, exact quote kept and verified', () => {
+  const pt = P('a', 1, { lang: 'hi', transcript: [{ text: 'Haan, raat ko thand lagti hai' }, { text: 'Pata nahi, mummy ne di thi' }],
+    answers: { f3: { status: 'said', quote: 'Haan, raat ko thand lagti hai' }, f6: { status: 'dont_know', quote: 'Pata nahi, mummy ne di thi' }, f1: { status: 'said', quote: 'xyz' } } });
+  const s = buildSummary(pt, BANK), l = k => s.lines.find(x => x.key === k);
+  eq(l('f3').cleaned, 'Yes, raat ko'); eq(l('f3').quote, 'Haan, raat ko thand lagti hai'); eq(l('f3').quoteOk, true);
+  eq(l('f6').cleaned, "Don't know, mummy ne di thi");
+  eq(l('f1').quoteOk, false); eq(l('f1').needsCheck, true); eq(l('f2').cleaned, '');
 });
 
 print('PASS ' + __pass + '  FAIL ' + __fail);

@@ -43,6 +43,24 @@ export const FILLER_WORDS = ['bahut', 'tez', 'zor', 'ka', 'ki', 'ke', 'bhaari', 
 
 // ---- Question bank. {S} = "you" / "they" (family says unhe, not aapko). ----
 const T = (hi, mr, te, bn, en) => ({ hi, mr, te, bn, en });
+// ---- Short row labels for the read-back and summary (per question id, per language). ----
+const LABELS = {
+  f1: T('Bukhar kab se', 'ताप कधीपासून', 'జ్వరం ఎప్పటి నుండి', 'জ্বর কত দিন', 'Fever since'),
+  f2: T('Bukhar ka tarika', 'तापाचा प्रकार', 'జ్వరం తీరు', 'জ্বরের ধরন', 'Fever pattern'),
+  f3: T('Thand', 'थंडी', 'చలి', 'শীত', 'Chills'),
+  f4: T('Badan dard', 'अंगदुखी', 'ఒళ్ళు నొప్పులు', 'গা ব্যথা', 'Body pain'),
+  f5: T('Safar', 'प्रवास', 'ప్రయాణం', 'ভ্রমণ', 'Recent travel'),
+  f6: T('Dawai li', 'औषध घेतले', 'వాడిన మందులు', 'খাওয়া ওষুধ', 'Medicines taken'),
+  s1: T('Pet dard kahan', 'पोटदुखी कुठे', 'కడుపు నొప్పి ఎక్కడ', 'পেটব্যথা কোথায়', 'Pain location'),
+  s2: T('Pet dard kab se', 'पोटदुखी कधीपासून', 'కడుపు నొప్పి ఎప్పటి నుండి', 'পেটব্যথা কত দিন', 'Pain since'),
+  s3: T('Khaane ke baad', 'जेवणानंतर', 'తిన్న తర్వాత', 'খাবারের পর', 'After food'),
+  s4: T('Ulti', 'उलटी', 'వాంతులు', 'বমি', 'Vomiting'),
+  s5: T('Khoon', 'रक्त', 'రక్తం', 'রক্ত', 'Blood'),
+  s6: T('Dard ki goli', 'वेदनाशामक गोळी', 'నొప్పి మాత్రలు', 'ব্যথার ওষুধ', 'Painkillers'),
+  x1: T('Dawai se allergy', 'औषधाची अ‍ॅलर्जी', 'మందుల అలెర్జీ', 'ওষুধে অ্যালার্জি', 'Medicine allergy'),
+  x2: T('Sugar / BP', 'मधुमेह / रक्तदाब', 'షుగర్ / బీపీ', 'ডায়াবেটিস / প্রেসার', 'Diabetes / BP'),
+};
+
 export const BANK_SEED = [
   { id: 'f1', topic: 'Fever', source: 'seed', status: 'approved',
     text: T('{S} bukhar kab se hai?', '{S} ताप कधीपासून आहे?', '{S} జ్వరం ఎప్పటి నుండి ఉంది?', '{S} জ্বর কত দিন ধরে?', 'Since when have {S} had the fever?'),
@@ -86,11 +104,12 @@ export const BANK_SEED = [
   { id: 'x2', topic: 'General', source: 'seed', status: 'proposed',
     text: T('Sugar ya BP ki bimari hai?', 'मधुमेह किंवा रक्तदाब आहे का?', 'షుగర్ లేదా బీపీ ఉందా?', 'ডায়াবেটিস বা প্রেসার আছে কি?', 'Any diabetes or blood pressure?'),
     simple: { hi: 'Sugar ya BP ki dawai chalti hai?' } },
-];
+].map(q => ({ ...q, label: LABELS[q.id] }));
 
 // ---- UI strings (spoken and shown). Hindi is Roman script as in the product spec. ----
 export const STR = {
   hi: {
+    complaintLabel: 'Takleef', noVoice: 'Is device par is bhasha ki awaaz nahi hai. Kripya screen padhiye.',
     langPrompt: 'Kaunsi bhasha?', whoPrompt: 'Aap patient hain ya parivaar se?', whoSelf: 'Main patient hoon', whoFamily: 'Parivaar se',
     complaintSelf: 'Apni takleef bataiye.', complaintFamily: 'Unki takleef bataiye.',
     retry: 'Maaf kijiye, phone paas rakh kar phir se boliye.',
@@ -104,6 +123,7 @@ export const STR = {
     askMedQ: 'Apna sawal boliye.', noRx: 'Abhi koi parcha nahi hai.', enterToken: 'Apna token number likhiye',
   },
   mr: {
+    complaintLabel: 'त्रास', noVoice: 'या डिव्हाइसवर या भाषेचा आवाज उपलब्ध नाही. कृपया स्क्रीन वाचा.',
     langPrompt: 'कोणती भाषा?', whoPrompt: 'तुम्ही रुग्ण आहात की कुटुंबातील?', whoSelf: 'मी रुग्ण आहे', whoFamily: 'कुटुंबातून',
     complaintSelf: 'तुमचा त्रास सांगा.', complaintFamily: 'त्यांचा त्रास सांगा.',
     retry: 'क्षमा करा, फोन जवळ धरून पुन्हा बोला.',
@@ -117,6 +137,7 @@ export const STR = {
     askMedQ: 'तुमचा प्रश्न बोला.', noRx: 'अजून चिठ्ठी नाही.', enterToken: 'तुमचा टोकन क्रमांक लिहा',
   },
   te: {
+    complaintLabel: 'ఇబ్బంది', noVoice: 'ఈ పరికరంలో ఈ భాషకు వాయిస్ లేదు. దయచేసి స్క్రీన్ చదవండి.',
     langPrompt: 'ఏ భాష?', whoPrompt: 'మీరు రోగి లేదా కుటుంబ సభ్యులా?', whoSelf: 'నేనే రోగిని', whoFamily: 'కుటుంబ సభ్యుడిని',
     complaintSelf: 'మీ ఇబ్బంది చెప్పండి.', complaintFamily: 'వారి ఇబ్బంది చెప్పండి.',
     retry: 'క్షమించండి, ఫోన్ దగ్గరగా పెట్టి మళ్ళీ చెప్పండి.',
@@ -130,6 +151,7 @@ export const STR = {
     askMedQ: 'మీ ప్రశ్న చెప్పండి.', noRx: 'ఇంకా చీటీ లేదు.', enterToken: 'మీ టోకెన్ నంబర్ రాయండి',
   },
   bn: {
+    complaintLabel: 'সমস্যা', noVoice: 'এই ডিভাইসে এই ভাষার ভয়েস নেই। অনুগ্রহ করে স্ক্রিন পড়ুন।',
     langPrompt: 'কোন ভাষা?', whoPrompt: 'আপনি রোগী না পরিবারের সদস্য?', whoSelf: 'আমি রোগী', whoFamily: 'পরিবারের সদস্য',
     complaintSelf: 'আপনার সমস্যা বলুন।', complaintFamily: 'ওনার সমস্যা বলুন।',
     retry: 'দুঃখিত, ফোন কাছে ধরে আবার বলুন।',
@@ -143,6 +165,7 @@ export const STR = {
     askMedQ: 'আপনার প্রশ্ন বলুন।', noRx: 'এখনও প্রেসক্রিপশন নেই।', enterToken: 'আপনার টোকেন নম্বর লিখুন',
   },
   en: {
+    complaintLabel: 'Problem', noVoice: 'No voice for this language on this device. Please read the screen.',
     langPrompt: 'Which language?', whoPrompt: 'Are you the patient, or a family member?', whoSelf: 'I am the patient', whoFamily: 'Family member',
     complaintSelf: 'Please tell me your problem.', complaintFamily: 'Please tell me their problem.',
     retry: 'Sorry, please hold the phone close and say that again.',
@@ -244,5 +267,12 @@ export const HI_SPOKEN = {
   sakta: 'सकता', sakti: 'सकती', sawal: 'सवाल', se: 'से', seene: 'सीने', shabdon: 'शब्दों', submit: 'सबमिट', sugar: 'शुगर', suniye: 'सुनिए', takleef: 'तकलीफ़',
   teen: 'तीन', tha: 'था', thand: 'ठंड', the: 'थे', thi: 'थी', thoda: 'थोड़ा', toh: 'तो', token: 'टोकन', ulti: 'उल्टी', unhe: 'उन्हें', unki: 'उनकी', unko: 'उनको',
   upar: 'ऊपर', utaarne: 'उतारने', utre: 'उतरे', wapas: 'वापस', ya: 'या', yahan: 'यहाँ', yeh: 'यह',
+  is: 'इस', device: 'डिवाइस', par: 'पर', awaaz: 'आवाज़', kripya: 'कृपया', screen: 'स्क्रीन', padhiye: 'पढ़िए', tarika: 'तरीका',
   hindi: 'हिंदी', marathi: 'मराठी', telugu: 'तेलुगु', bengali: 'बंगाली', english: 'इंग्लिश',
 };
+
+// ---- Answer clean-up: words dropped from the detail of an answer (the yes/no/don't-know lexicons above are dropped too). ----
+export const FILLER_ANSWER = ['ji', 'haan ji', 'accha', 'achha', 'toh', 'to', 'matlab', 'woh', 'umm', 'hmm', 'bas', 'na', 'yaar', 'ok', 'okay', 'theek'];
+
+// ---- Yes / No / Don't know words in each language (button labels and read-back status words). ----
+export const YNK = { hi: ['Haan', 'Nahi', 'Pata nahi'], mr: ['होय', 'नाही', 'माहित नाही'], te: ['అవును', 'లేదు', 'తెలియదు'], bn: ['হ্যাঁ', 'না', 'জানি না'], en: ['Yes', 'No', "Don't know"] };

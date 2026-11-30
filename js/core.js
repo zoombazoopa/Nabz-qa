@@ -1,7 +1,7 @@
 // Pure logic for Nabz. Imports only from data.js. No DOM, no network, no storage.
 import { HI_SPOKEN,
   LANGS, RED_FLAG_SEEDS, NEGATORS, UNSURE_MARKERS, CLAUSE_WORDS, FILLER_WORDS, STR, LANG_MARKERS, SCRIPT_LANG,
-  YES_WORDS, NO_WORDS, DONT_KNOW, NOT_UNDERSTOOD, DIAGNOSIS_REQUESTS, WHY_WORDS, HOW_WORDS, KNOWN_MEDICINES,
+  YES_WORDS, NO_WORDS, DONT_KNOW, NOT_UNDERSTOOD, DIAGNOSIS_REQUESTS, WHY_WORDS, HOW_WORDS, KNOWN_MEDICINES, FILLER_ANSWER, YNK,
 } from './data.js';
 
 // =====================================================================
@@ -395,19 +395,20 @@ function transcriptText(p) { return (p.transcript || []).map(t => (t && t.text !
 export function buildSummary(patient, bank) {
   const tx = transcriptText(patient), answers = patient.answers || {}, plan = patient.plan || [];
   const planIds = new Set(plan.map(p => p.id)), inc = patient.incorrect || {};
-  const mk = (key, question, a, extra) => {
+  const mk = (key, question, a, extra, qtext) => {
     const status = a ? a.status : 'not_asked';
     const quote = a && a.quote ? a.quote : '';
     const quoteOk = quote ? verifyQuote(quote, tx) : null;
     const medCheck = quote ? medicineNeedsCheck(quote).length > 0 : false;
     const needsCheck = (quote && !quoteOk) || medCheck || false;
-    return { key, question, status, answer: quote, quote, quoteOk, needsCheck, badge: needsCheck ? 'Needs check' : '', incorrect: !!inc[key], ...extra };
+    const cleaned = quote ? answerLine(cleanAnswer(qtext, quote, patient.lang || 'hi'), 'en') : '';
+    return { key, question, status, answer: quote, quote, quoteOk, cleaned, needsCheck, badge: needsCheck ? 'Needs check' : '', incorrect: !!inc[key], ...extra };
   };
   const lines = [];
   (bank || []).forEach(q => {
-    if (answers[q.id] || planIds.has(q.id)) lines.push(mk(q.id, baseText(q), answers[q.id], { source: 'bank', aiTag: '' }));
+    if (answers[q.id] || planIds.has(q.id)) lines.push(mk(q.id, baseText(q), answers[q.id], { source: 'bank', aiTag: '' }, questionText(q, patient.lang || 'hi', patient.who)));
   });
-  plan.filter(p => p.tag === 'AI-suggested' || p.source === 'ai').forEach(p => lines.push(mk(p.id, typeof p.text === 'string' ? p.text : baseText(p), answers[p.id], { source: 'ai', aiTag: 'not from your list' })));
+  plan.filter(p => p.tag === 'AI-suggested' || p.source === 'ai').forEach(p => lines.push(mk(p.id, typeof p.text === 'string' ? p.text : baseText(p), answers[p.id], { source: 'ai', aiTag: 'not from your list' }, typeof p.text === 'string' ? p.text : questionText(p, patient.lang || 'hi', patient.who))));
   return { token: patient.token, complaints: (patient.complaints || []).slice(), lines };
 }
 export function markLineIncorrect(patient, key) {
@@ -554,10 +555,56 @@ export function interpretReadbackReply(text) {
   }
   return { kind: 'unclear' };
 }
+// ---- Clean answers: the patient's own words, minus yes/no/filler/repeats/words already in the question. Never adds a word. ----
+export function questionLabel(q, lang, who) {
+  const l = q && q.label && typeof q.label === 'object' ? q.label[lang] : '';
+  return l || questionText(q, lang, who);
+}
+const KEEP_YES = ['ho', 'sahi', 'सही']; // too ambiguous mid-sentence to drop
+export function cleanAnswer(question, answerText, lang) {
+  const qtext = typeof question === 'string' ? question : questionText(question, lang || 'hi', 'self');
+  const qset = new Set(words(qtext.replace(/\{S\}/g, ' ')));
+  const toks = (String(answerText == null ? '' : answerText).normalize('NFC').match(/[\p{L}\p{M}\p{N}'’]+(?:\.\p{N}+)?/gu) || [])
+    .map(w => ({ w, n: w.toLowerCase().replace(/['’]/g, '') }));
+  let cur = toks.filter((t, i) => i === 0 || t.n !== toks[i - 1].n); // immediate repeats
+  let dk = interpretAnswer(answerText).kind === 'dont_know';
+  DONT_KNOW.forEach(p => {
+    const n = p.split(' ').length; let i;
+    while ((i = phraseIn(cur.map(t => t.n), p)) >= 0) { cur = cur.slice(0, i).concat(cur.slice(i + n)); dk = true; }
+  });
+  const fill = n => FILLER_ANSWER.indexOf(n) >= 0, yes = n => YES_WORDS.indexOf(n) >= 0, no = n => NO_WORDS.indexOf(n) >= 0;
+  let status = dk ? 'dont_know' : 'said';
+  if (!dk) {
+    const lead = cur.find(t => !fill(t.n) || (yes(t.n) && KEEP_YES.indexOf(t.n) < 0));
+    if (lead && yes(lead.n) && KEEP_YES.indexOf(lead.n) < 0) status = 'yes'; else if (lead && no(lead.n)) status = 'no';
+    else { const last = cur.slice().reverse().find(t => !fill(t.n) || yes(t.n)); if (last && yes(last.n) && KEEP_YES.indexOf(last.n) < 0) status = 'yes'; }
+  }
+  let leading = true; const kept = [];
+  cur.forEach(t => {
+    if (fill(t.n) || (yes(t.n) && KEEP_YES.indexOf(t.n) < 0)) return;
+    if (no(t.n) && leading) return;
+    leading = false;
+    if (!qset.has(t.n)) kept.push(t);
+  });
+  if (status === 'said' && kept.length && kept.every(t => no(t.n))) return { status: 'no', detail: '' };
+  return { status, detail: kept.map(t => t.w).join(' ') };
+}
+export function answerLine(clean, lang) {
+  const y = YNK[lang] || YNK.hi, st = clean.status === 'yes' ? y[0] : clean.status === 'no' ? y[1] : clean.status === 'dont_know' ? y[2] : '';
+  return st && clean.detail ? st + ', ' + clean.detail : st || clean.detail || '';
+}
+// One read-back row: { key, label, line, skipped }. The complaint is shown as said; other rows are cleaned (falls back to the exact words).
+export function readbackRows(entries, lang) {
+  return (entries || []).map(e => {
+    if (e.status === 'not_asked' || (!e.quote && !e.complaint)) return { key: e.key, label: e.label, line: '', skipped: true };
+    const line = e.complaint ? e.quote : (answerLine(cleanAnswer(e.qtext || '', e.quote, lang), lang) || e.quote);
+    return { key: e.key, label: e.label, line, skipped: false };
+  });
+}
 export function buildReadback(entries, lang, who) {
-  const F = frame(lang);
-  if (!entries.length) return '';
-  return (who === 'family' ? F.readbackFamily : F.readbackSelf) + ' ' + entries.map(e => e.quote).join(', ') + '. ' + F.readbackAsk;
+  const F = frame(lang), rows = readbackRows(entries, lang).filter(r => !r.skipped);
+  if (!rows.length) return '';
+  return (who === 'family' ? F.readbackFamily : F.readbackSelf) + ' ' + rows.map(r => r.label + ', ' + r.line + '.').join(' ') + ' ' + F.readbackAsk;
 }
 
 // =====================================================================
@@ -582,17 +629,27 @@ function askCurrent(st, fx, simpler) {
   else fx.push(sp(questionText(q, st.lang, st.who), { kind: 'question', qid: q.id, tag: q.tag }));
 }
 function readbackEntries(st, bank) {
-  const e = [];
-  (bank || []).forEach(q => { const a = st.answers[q.id]; if (a && a.status === 'said' && a.quote) e.push({ key: q.id, quote: a.quote }); });
-  st.plan.filter(p => p.source === 'ai').forEach(p => { const a = st.answers[p.id]; if (a && a.status === 'said' && a.quote) e.push({ key: p.id, quote: a.quote }); });
-  if (!e.some(x => (st.answers[x.key] || {}).source === 'llm') && st.complaintText.length) e.unshift({ key: 'complaint', quote: st.complaintText[0] });
+  const e = [], who = st.who, lang = st.lang;
+  if (st.complaintText.length) e.push({ key: 'complaint', label: say(st, 'complaintLabel'), quote: st.complaintText[0], complaint: true });
+  const add = q => {
+    const a = st.answers[q.id];
+    if (!a) return;
+    if (a.status === 'not_asked' || !a.quote) { e.push({ key: q.id, label: questionLabel(q, lang, who), qtext: questionText(q, lang, who), status: 'not_asked' }); return; }
+    e.push({ key: q.id, label: questionLabel(q, lang, who), qtext: questionText(q, lang, who), quote: a.quote, status: a.status });
+  };
+  (bank || []).forEach(add);
+  st.plan.filter(p => p.source === 'ai').forEach(add);
   return e;
+}
+function readbackFx(st) {
+  const F = STR[st.lang || 'hi'] || STR.hi;
+  return sp(buildReadback(st.readbackEntries, st.lang, st.who), { kind: 'readback', header: st.who === 'family' ? F.readbackFamily : F.readbackSelf, ask: F.readbackAsk, rows: readbackRows(st.readbackEntries, st.lang) });
 }
 function toReadback(st, fx, ctx) {
   st.readbackEntries = readbackEntries(st, ctx.bank);
-  if (!st.readbackEntries.length) { st.step = 'submit'; fx.push(sp(say(st, 'submitPrompt'), { kind: 'submit' })); return; }
+  if (!st.readbackEntries.some(x => x.quote)) { st.step = 'submit'; fx.push(sp(say(st, 'submitPrompt'), { kind: 'submit' })); return; }
   st.step = 'readback';
-  fx.push(sp(buildReadback(st.readbackEntries, st.lang, st.who), { kind: 'readback' }));
+  fx.push(readbackFx(st));
 }
 function startQuestions(st, fx, ctx) {
   st.idx = 0; st.noAnswerCount = 0;
@@ -611,8 +668,8 @@ function failTry(st, fx) {
 }
 function pickCorrectionTarget(entries, replacement) {
   const rt = words(replacement).filter(w => STOP.indexOf(w) < 0), dur = rt.some(w => DURATION_WORDS.indexOf(w) >= 0);
-  let best = null, bs = -1;
-  entries.forEach(e => {
+  let best = null, bs = 0;
+  entries.filter(e => e.quote).sort((a, b) => (a.complaint ? 1 : 0) - (b.complaint ? 1 : 0)).forEach(e => { // the complaint only wins on a strictly better match
     const et = words(e.quote);
     let s = rt.filter(w => et.indexOf(w) >= 0).length;
     if (dur && et.some(w => DURATION_WORDS.indexOf(w) >= 0)) s += 2;
@@ -658,10 +715,10 @@ function handleContent(st, fx, text, ctx) {
       if (target) {
         if (target.key === 'complaint') st.complaintText[0] = r.replacement;
         else st.answers[target.key] = { ...(st.answers[target.key] || {}), status: 'said', text: r.replacement, quote: r.replacement, quoteOk: true, source: 'correction' };
-        st.readbackEntries = st.readbackEntries.map(e => e === target ? { key: e.key, quote: r.replacement } : e);
+        st.readbackEntries = st.readbackEntries.map(e => e === target ? { ...e, quote: r.replacement, status: 'said' } : e);
       }
     }
-    fx.push(sp(buildReadback(st.readbackEntries, st.lang, st.who), { kind: 'readback' }));
+    fx.push(readbackFx(st));
     return;
   }
   if (st.step === 'submit') {
@@ -757,4 +814,17 @@ export function patientReduce(state, ev, ctx) {
 export function spokenText(text, lang) {
   if (lang !== 'hi' || !text) return text;
   return String(text).replace(/[A-Za-z]+/g, w => HI_SPOKEN[w.toLowerCase()] || w);
+}
+
+// ---- Voice choice: never fall back to a voice that cannot read the script (Chrome's default voice garbles Bengali and Devanagari). ----
+export function chooseVoice(voices, langCode) {
+  const norm = s => String(s || '').replace('_', '-').toLowerCase(), vs = voices || [];
+  const pick = code => {
+    const exact = vs.filter(v => norm(v.lang) === code), near = vs.filter(v => norm(v.lang).slice(0, 2) === code.slice(0, 2));
+    const google = v => /google/i.test(v.name);
+    return exact.find(google) || exact[0] || near.find(google) || near[0] || null;
+  };
+  const want = norm(langCode);
+  if (!want) return null;
+  return pick(want) || (want.slice(0, 2) === 'mr' ? pick('hi-in') : null);
 }

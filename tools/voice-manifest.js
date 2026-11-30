@@ -1,0 +1,14 @@
+// Printed by tools/make_voices.py via JavaScriptCore: every FIXED line Nabz speaks, per language, as JSON.
+// key = language + '|' + the exact on-screen text (app.js looks clips up by this key); say = the text sent to the voice.
+const SPOKEN_KEYS = ['langPrompt', 'whoPrompt', 'complaintSelf', 'complaintFamily', 'retry', 'simplerLead', 'deflect',
+  'readbackAsk', 'submitPrompt', 'discarded', 'askDoctor', 'thinking', 'askMedQ', 'noRx'];
+const out = [], seen = {};
+const add = (lang, text) => { if (!text || /\{\w+\}/.test(text)) return; const key = lang + '|' + text; if (seen[key]) return; seen[key] = 1; out.push({ key, lang, say: spokenText(text, lang) }); };
+LANGS.forEach(({ code }) => {
+  SPOKEN_KEYS.forEach(k => add(code, (STR[code] || {})[k]));
+  BANK_SEED.forEach(q => {
+    ['self', 'family'].forEach(who => add(code, questionText(q, code, who)));
+    if (q.simple && q.simple[code]) add(code, q.simple[code]);
+  });
+});
+print(JSON.stringify(out));
