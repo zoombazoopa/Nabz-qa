@@ -6,8 +6,9 @@ import {
   buildDoctorQueue, buildSummary, markLineIncorrect, buildNurseAlerts, recordNurseAction,
   proposeMissedRedFlag, approveRedFlagProposal, addRedFlagPhrase, questionText, extractMedicines,
   allocateToken, chooseVoice, downsampleBuffer, encodeWav, bytesToBase64, buildWisprRequest, parseWisprResponse,
+  answerOptions, readbackOptions, releasedPrescription, progressOf, joinSpeechResults, NURSE_ACTION_INFO,
 } from './core.js';
-import { LANGS, STR, YNK, RED_FLAG_SEEDS, BANK_SEED, DEMO_SCRIPTS } from './data.js';
+import { LANGS, STR, YNK, RED_FLAG_SEEDS, BANK_SEED, DEMO_SCRIPTS, AGE_BANDS, SEX_OPTIONS } from './data.js';
 
 // ------------------------------------------------------------------ storage
 const DBK = 'nabz.db.v1', SETK = 'nabz.settings.v1';
@@ -15,7 +16,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function loadDb() {
   try { // banks saved before labels existed get the seed labels back (matched by id)
     const d = JSON.parse(localStorage.getItem(DBK));
-    if (d && d.bank) { d.bank.forEach(q => { const sd = BANK_SEED.find(b => b.id === q.id); if (sd && !q.label) q.label = sd.label; }); return d; }
+    if (d && d.bank) { d.bank.forEach(q => { const sd = BANK_SEED.find(b => b.id === q.id); if (sd) { if (!q.label) q.label = sd.label; if (!q.kind && sd.kind) q.kind = sd.kind; if (!q.options && sd.options) q.options = sd.options; } }); return d; }
   } catch (e) { /* fresh */ }
   return { patients: [], bank: clone(BANK_SEED), phrases: clone(RED_FLAG_SEEDS), nurseLog: [], rx: {}, proposals: [], tokenCounter: 0 };
 }
@@ -129,23 +130,27 @@ const stt = { wisprFailures: 0, webSpeechFailures: 0, current: null };
 const sttEngine = () => { const s = getSettings(); return chooseSttEngine({ wisprConfigured: !!s.wisprKey, wisprFailures: stt.wisprFailures, webSpeechAvailable: !!SR, webSpeechFailures: stt.webSpeechFailures }); };
 let liveSink = () => {};
 
+// Continuous recognition: one result per phrase, so a pause mid-sentence does not end the turn. The turn ends endOfSpeechMs after the LAST result.
 function listenWebSpeech(lang) {
   return new Promise(res => {
-    const rec = new SR(); rec.lang = langCode(lang); rec.interimResults = true; rec.maxAlternatives = 1;
-    let done = false;
-    const fin = v => { if (done) return; done = true; clearTimeout(t); stt.current = null; res(v); };
+    const rec = new SR(); rec.lang = langCode(lang); rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
+    let done = false, quiet = null; const results = [];
+    const fin = v => { if (done) return; done = true; clearTimeout(t); clearTimeout(quiet); stt.current = null; res(v); };
     const t = setTimeout(() => { try { rec.abort(); } catch (e) { /* */ } fin({ timeout: true }); }, ERROR_POLICY.silenceTimeoutMs);
+    const finish = () => { const j = joinSpeechResults(results); try { rec.stop(); } catch (e) { /* */ } fin(j.text ? { text: j.text, confidence: j.confidence, engine: 'webspeech' } : { timeout: true }); };
     rec.onresult = e => {
-      clearTimeout(t); const r = e.results[e.results.length - 1]; liveSink(r[0].transcript);
-      if (r.isFinal) fin({ text: r[0].transcript, confidence: r[0].confidence || undefined, engine: 'webspeech' });
+      clearTimeout(t); clearTimeout(quiet); results.length = 0;
+      for (let i = 0; i < e.results.length; i++) results.push({ transcript: e.results[i][0].transcript, isFinal: e.results[i].isFinal, confidence: e.results[i][0].confidence });
+      liveSink(joinSpeechResults(results).text);
+      quiet = setTimeout(finish, ERROR_POLICY.endOfSpeechMs);
     };
     rec.onerror = e => fin(e.error === 'no-speech' ? { timeout: true } : e.error === 'aborted' ? { cancel: true } : { error: e.error });
-    rec.onend = () => fin({ timeout: true });
+    rec.onend = () => { if (results.length && !done) finish(); else fin({ timeout: true }); };
     stt.current = { cancel: () => { try { rec.abort(); } catch (e) { /* */ } fin({ cancel: true }); } };
     try { rec.start(); } catch (e) { fin({ error: String(e) }); }
   });
 }
-// Records the mic as Float32 (ScriptProcessor) until ~1.2 s of silence; { timeout } after 8 s of silence. Mic tracks are released afterwards.
+// Records the mic as Float32 (ScriptProcessor) until endOfSpeechMs of silence; { timeout } after 8 s of silence. Mic tracks are released afterwards.
 async function recordUtterance() {
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch (e) { throw new Error('no mic'); }
@@ -168,7 +173,7 @@ async function recordUtterance() {
       const loud = Math.sqrt(sum / d.length) > 0.02;
       ms += dur; if (loud) { spoke = true; quiet = 0; } else quiet += dur;
       if (spoke) chunks.push(d);
-      if ((spoke && quiet >= 1200) || (!spoke && ms >= ERROR_POLICY.silenceTimeoutMs) || ms >= ERROR_POLICY.maxRecordMs) finish();
+      if ((spoke && quiet >= ERROR_POLICY.endOfSpeechMs) || (!spoke && ms >= ERROR_POLICY.silenceTimeoutMs) || ms >= ERROR_POLICY.maxRecordMs) finish();
     };
     stt.current = { cancel: () => { cancelled = true; finish(); } };
     src.connect(proc); proc.connect(ac.destination);
@@ -248,60 +253,81 @@ const patientOnly = location.hash === '#patient'; // the QR link shows ONLY the 
 const route = () => patientOnly ? 'patient' : (location.hash || '#doctor').slice(1);
 window.addEventListener('hashchange', () => start());
 function start() {
-  stopListening(); stopSpeech();
+  stopListening(); stopSpeech(); clearInterval(window.__nabzPoll);
   db = loadDb();
   const r = route();
   if (r === 'patient') patientView(); else if (r === 'nurse') nurseView(); else doctorView(r.startsWith('doctor:') ? r.slice(7) : 'queue');
 }
 
 // ================================================================== PATIENT VIEW (only this view is reachable from the QR link)
+const TEXTBOX_STEPS = ['complaint', 'questions', 'readback', 'pickrow', 'reask', 'submit', 'confirm_delete']; // never on the language/who/age/sex tiles
 function patientView() {
   let st = initPatientState({ id: 'P-' + Math.random().toString(36).slice(2, 8) });
-  let lastSay = '', rbRows = null, rbAsk = '', noVoiceLang = null, status = '', pendingEv = 0, chain = Promise.resolve(), listenSeq = 0, skipSpeech = false;
+  let lastSay = '', rbRows = null, rbAsk = '', noVoiceLang = null, status = '', pendingEv = 0, chain = Promise.resolve(), listenSeq = 0, skipSpeech = false, rxShown = false;
   const L = () => st.lang || 'hi';
   const ctx = () => ({ bank: db.bank, phrases: db.phrases, allocToken: nextToken });
   const el = { live: h('div', { class: 'live' }), status: h('div', { class: 'status' }), pulse: pulseLine() };
-  const syncPulse = () => el.pulse.classList.toggle('on', status.startsWith('🎤'));
+  const syncPulse = () => el.pulse.classList.toggle('on', st.phase === 'listening');
+  const phase = type => { st = patientReduce(st, { type }, ctx()).state; }; // speaking / listening / idle, for the UI only
   liveSink = t => { el.live.textContent = t; };
   noVoiceSink = l => { if (l !== noVoiceLang) { noVoiceLang = l; render(); } };
+  const curQuestion = () => st.step === 'questions' ? st.plan[st.idx]
+    : st.step === 'reask' && st.reaskKey !== 'complaint' ? (st.plan.find(p => p.id === st.reaskKey) || db.bank.find(q => q.id === st.reaskKey)) : null;
 
   function render() {
-    const T = STR[L()], step = st.step, body = [];
+    const T = STR[L()], step = st.step, body = [], typing = sttEngine() === 'typing', y = YNK[L()];
     if (step === 'language') body.push(h('div', { class: 'tiles' }, LANGS.map(l => h('button', { class: 'tile', lang: l.speech, onclick: () => { push({ type: 'LANG_CHOSEN', lang: l.code }); } }, h('span', { class: 'nat' }, l.native), l.code === 'en' ? null : h('span', { class: 'eng' }, l.name)))));
     if (step === 'who') body.push(h('div', { class: 'choices' }, h('button', { class: 'big', onclick: () => push({ type: 'WHO_CHOSEN', who: 'self' }) }, T.whoSelf), h('button', { class: 'big', onclick: () => push({ type: 'WHO_CHOSEN', who: 'family' }) }, T.whoFamily)));
-    if (step === 'readback' && rbRows) body.push(h('div', { class: 'readback', lang: langCode(L()) }, h('dl', {}, rbRows.map(r => h('div', { class: 'rb-row' + (r.skipped ? ' skipped' : '') }, h('dt', {}, r.label), h('dd', {}, r.skipped ? '\u2014' : r.line)))), h('p', { class: 'rb-ask' }, rbAsk)));
-    if (step === 'questions' || step === 'readback') {
-      const y = YNK[L()]; body.push(h('div', { class: 'row yn' }, y.map(t => h('button', { class: 'big', onclick: () => push({ type: 'TEXT_ENTERED', text: t }) }, t))));
+    if (step === 'age') body.push(h('div', { class: 'age-step age-band' }, h('div', { class: 'choices' }, AGE_BANDS.map(b => h('button', { class: 'big', 'data-band': b.id, onclick: () => push({ type: 'AGE_CHOSEN', band: b.id }) }, b.label))),
+      h('button', { class: 'skip', onclick: () => push({ type: 'AGE_CHOSEN', band: null }) }, T.skip)));
+    if (step === 'sex') body.push(h('div', { class: 'age-step sex' }, h('div', { class: 'choices' }, SEX_OPTIONS.map(o => h('button', { class: 'big', 'data-sex': o.id, onclick: () => push({ type: 'SEX_CHOSEN', sex: o.id }) }, o.label[L()] || o.label.en))),
+      h('button', { class: 'skip', onclick: () => push({ type: 'SEX_CHOSEN', sex: null }) }, T.skip)));
+    if (step === 'questions' && st.plan.length) {
+      const pr = progressOf(st);
+      body.push(h('div', { class: 'progress', role: 'img', 'aria-label': pr.current + ' / ' + pr.total },
+        st.plan.map((_, i) => h('span', { class: 'dot' + (i < pr.current - 1 ? ' done' : i === pr.current - 1 ? ' now' : ''), 'aria-hidden': 'true' })), h('span', { class: 'progress-text' }, pr.current + ' / ' + pr.total)));
     }
+    if (step === 'readback' && rbRows) body.push(h('div', { class: 'readback', lang: langCode(L()) }, h('dl', {}, rbRows.map(r => h('div', { class: 'rb-row' + (r.skipped ? ' skipped' : '') }, h('dt', {}, r.label), h('dd', {}, r.skipped ? '—' : r.line)))), h('p', { class: 'rb-ask' }, rbAsk)));
+    if (step === 'pickrow' && rbRows) body.push(h('div', { class: 'readback pickrow', lang: langCode(L()) }, h('p', { class: 'pick-hint' }, T.pickRow),
+      h('ul', { class: 'rb-pick-list' }, rbRows.map(r => h('li', {}, h('button', { class: 'rb-row pickable' + (r.skipped ? ' skipped' : ''), 'data-key': r.key, onclick: () => push({ type: 'ROW_PICKED', key: r.key }) },
+        h('span', { class: 'rb-label' }, r.label), h('span', { class: 'rb-line' }, r.skipped ? '—' : r.line)))))));
+    const q = curQuestion();
+    if (q) { const opts = answerOptions(q, L()); if (opts.length) body.push(h('div', { class: 'row answers kind-' + (q.kind || 'yesno') }, opts.map(o => h('button', { class: 'big answer', 'data-answer': o.id, onclick: () => push({ type: 'TEXT_ENTERED', text: o.text }) }, o.label)))); }
+    if (step === 'readback' || step === 'pickrow') body.push(h('div', { class: 'row rb-actions' },
+      h('button', { class: 'big primary', onclick: () => push({ type: 'READBACK_CONFIRM' }) }, readbackOptions(L())[0].label),
+      step === 'readback' ? h('button', { class: 'big', onclick: () => push({ type: 'READBACK_CHANGE' }) }, readbackOptions(L())[1].label) : null));
     if (step === 'submit') body.push(h('div', { class: 'choices' }, h('button', { class: 'big primary', onclick: () => push({ type: 'SUBMIT' }) }, T.submit), h('button', { class: 'big', onclick: () => push({ type: 'DISCARD' }) }, T.dontSubmit)));
-    if (stepListens(st) && (st.textbox || sttEngine() === 'typing')) {
+    if (step === 'confirm_delete') body.push(h('div', { class: 'confirm-delete', role: 'alertdialog', 'aria-label': T.eraseConfirm }, h('p', { class: 'confirm-q' }, T.eraseConfirm),
+      h('div', { class: 'choices' }, h('button', { class: 'big', onclick: () => push({ type: 'ERASE_CONFIRMED' }) }, y[0]), h('button', { class: 'big', onclick: () => push({ type: 'ERASE_CANCELLED' }) }, y[1]))));
+    if (step === 'discarded') body.push(h('div', { class: 'restart' }, h('button', { class: 'big primary', onclick: () => push({ type: 'RESTART' }) }, T.restart)));
+    if (TEXTBOX_STEPS.indexOf(step) >= 0 && (st.textbox || typing)) {
       const inp = h('input', { placeholder: T.typeHere, class: 'typebox', 'aria-label': T.typeHere });
       const go = () => { const v = inp.value.trim(); if (v) { inp.value = ''; push({ type: 'TEXT_ENTERED', text: v }); } };
       inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
       body.push(h('div', { class: 'row typerow' }, inp, h('button', { class: 'primary', onclick: go }, T.send)));
     }
-    if (stepListens(st) && !(st.textbox || sttEngine() === 'typing')) body.push(h('button', { class: 'big primary speak-btn' + (speaking ? ' pulse' : ''), onclick: () => { skipSpeech = true; stopSpeech(); push({ type: 'BARGE_IN' }); } }, '🎤 ' + T.speak));
-    const done = step === 'done', post = done ? postVisit() : null;
+    if (stepListens(st) && !typing) body.push(h('button', { class: 'big primary speak-btn' + (st.phase === 'speaking' ? ' pulse' : ''), onclick: () => { skipSpeech = true; stopSpeech(); push({ type: 'BARGE_IN' }); } }, T.speak));
+    const done = step === 'done', rx = done ? releasedPrescription(db.rx, st.token) : null, post = rx ? postVisit(rx) : null;
+    rxShown = !!rx;
     const tokenBoard = done && st.token ? h('div', { class: 'token-board' }, led(st.token, 'xl')) : null;
+    const phaseText = st.phase === 'speaking' ? T.nabzSpeaking : st.phase === 'listening' ? T.nowSpeak : '';
     mount(h('div', { class: 'patient step-' + step }, h('header', { class: 'phead' }, brand(), st.token && !done ? led(st.token, 'md') : null),
-      h('main', { class: 'pbody' }, h('div', { class: 'nabz-say', lang: langCode(L()) }, lastSay || '...'), el.pulse, el.status, el.live,
+      h('main', { class: 'pbody' }, h('div', { class: 'nabz-say', lang: langCode(L()), 'aria-live': 'polite' }, lastSay || '...'), h('div', { class: 'listen-state', 'data-phase': st.phase }, phaseText), el.pulse, el.status, el.live,
         noVoiceLang ? h('div', { class: 'muted novoice' }, STR.en.noVoice, noVoiceLang === 'en' ? null : [h('br'), h('span', { lang: langCode(L()) }, T.noVoice)]) : null,
+        done ? h('p', { class: 'done-note', lang: langCode(L()) }, T.doneNote) : null,
         tokenBoard, ...body, post)));
     el.status.textContent = status; syncPulse();
   }
   function setStatus(s) { status = s; el.status.textContent = s; syncPulse(); }
 
-  function postVisit() {
-    const T = STR[L()], tokInp = h('input', { value: st.token || '', placeholder: T.enterToken, inputmode: 'numeric' }), out = h('div', { class: 'nabz-say small' });
-    const rec = () => db.rx[tokInp.value.trim()];
-    const gate = () => { const r = rec(); if (!r) { out.textContent = T.noRx; return null; } if (!canReleasePrescription(r).ok) { out.textContent = T.noRx; return null; } return r; };
-    tokInp.setAttribute('aria-label', T.enterToken);
-    return h('div', { class: 'card postvisit' }, tokInp, h('div', { class: 'row yn' },
-      h('button', { class: 'big primary', onclick: () => suniye(gate(), out) }, T.listen),
-      h('button', { class: 'big', onclick: () => poochiye(gate(), out, tokInp.value.trim()) }, T.ask)), out);
+  // Suniye / Poochiye exist only once the doctor has released a prescription for THIS patient's own token.
+  function postVisit(rec) {
+    const T = STR[L()], out = h('div', { class: 'nabz-say small' }), box = h('div', { class: 'ask-box' });
+    return h('div', { class: 'card postvisit' }, h('div', { class: 'row yn' },
+      h('button', { class: 'big primary', onclick: () => suniye(rec, out) }, T.listen),
+      h('button', { class: 'big', onclick: () => poochiye(rec, out, box) }, T.ask)), box, out);
   }
   async function suniye(r, out) {
-    if (!r) return;
     let spokenText = r.text, code = 'en-IN', note = '';
     try {
       const tl = await callLlm('Translate the prescription into ' + LANGS.find(l => l.code === L()).name + '. Keep every medicine name and every number exactly as written (digits stay digits). Do not add or remove anything. Reply with the translation only.', r.text);
@@ -309,18 +335,32 @@ function patientView() {
     } catch (e) { /* no LLM: read the original */ }
     out.textContent = spokenText + note; await speak(spokenText, L(), { code });
   }
-  async function poochiye(r, out, tok) {
-    if (!r) return; const T = STR[L()];
+  async function answerMedQ(r, out, q) {
+    if (detectRedFlags(q, db.phrases).flagged) { const p = db.patients.find(x => String(x.token) === String(st.token)); if (p) { p.flags = (p.flags || []).concat([{ phraseId: 'late', label: 'Red flag (post-visit)', quote: q }]); saveDb(); } }
+    const a = answerMedicineQuestion(q, r, L());
+    if (a.saveForDoctor.length) { const cur = db.rx[String(st.token)]; if (cur) { cur.patientQuestions = (cur.patientQuestions || []).concat(a.saveForDoctor); } saveDb(); }
+    out.textContent = a.text; await speak(a.text, L());
+  }
+  async function poochiye(r, out, box) {
+    const T = STR[L()];
     await speak(T.askMedQ, L());
     let q = '';
     if (sttEngine() !== 'typing') { const res = await listen(L()); q = (res.text || '').trim(); }
-    if (!q) q = (prompt(T.askMedQ) || '').trim();
-    if (!q) return;
-    if (detectRedFlags(q, db.phrases).flagged) { const p = db.patients.find(x => String(x.token) === String(tok)); if (p) { p.flags = (p.flags || []).concat([{ phraseId: 'late', label: 'Red flag (post-visit)', quote: q }]); saveDb(); } }
-    const a = answerMedicineQuestion(q, r, L());
-    if (a.saveForDoctor.length) { r.patientQuestions = (r.patientQuestions || []).concat(a.saveForDoctor); saveDb(); }
-    out.textContent = a.text; await speak(a.text, L());
+    if (q) return answerMedQ(r, out, q);
+    // no voice result: an on-page text box (replaces the old prompt() dialog)
+    const inp = h('input', { class: 'typebox', placeholder: T.typeHere, 'aria-label': T.askMedQ });
+    const go = () => { const v = inp.value.trim(); if (!v) return; box.replaceChildren(); answerMedQ(r, out, v); };
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+    box.replaceChildren(h('p', { class: 'ask-prompt' }, T.askMedQ), h('div', { class: 'row typerow' }, inp, h('button', { class: 'primary', onclick: go }, T.send)));
+    inp.focus();
   }
+  // The doctor releases a prescription in another tab: check storage while this screen is on the token view.
+  clearInterval(window.__nabzPoll);
+  window.__nabzPoll = setInterval(() => {
+    if (st.step !== 'done') return;
+    db = loadDb();
+    if (!!releasedPrescription(db.rx, st.token) !== rxShown) render();
+  }, 2000);
 
   function push(ev) { stopListening(); listenSeq++; pendingEv++; chain = chain.then(() => handle(ev)).catch(console.error).then(() => { pendingEv--; if (!pendingEv) autoListen(); }); }
   async function handle(ev) {
@@ -328,7 +368,11 @@ function patientView() {
     if (ev.type === 'LANG_CHOSEN') noVoiceLang = null;
     if (ev.type === 'UTTERANCE' || ev.type === 'TEXT_ENTERED') { el.live.textContent = ev.text || ''; }
     for (const f of r.effects) {
-      if (f.type === 'speak') { if (f.kind === 'readback') { rbRows = f.rows; rbAsk = f.ask; } lastSay = f.kind === 'readback' ? f.header : f.text; render(); if (!skipSpeech) { setStatus('🔊'); render(); await speak(f.text, L()); render(); } }
+      if (f.type === 'speak') {
+        if (f.kind === 'readback' || f.kind === 'pickrow') { if (f.rows) rbRows = f.rows; if (f.kind === 'readback') rbAsk = f.ask; }
+        lastSay = f.kind === 'readback' ? f.header : f.text; render();
+        if (!skipSpeech) { phase('SPEECH_STARTED'); render(); await speak(f.text, L()); phase('SPEECH_ENDED'); render(); }
+      }
       else if (f.type === 'stop_speaking') { stopSpeech(); }
       else if (f.type === 'show_textbox') render();
       else if (f.type === 'switch_engine') { if (f.from === 'wispr') stt.wisprFailures = Math.max(stt.wisprFailures, ERROR_POLICY.wisprMaxFailures); }
@@ -337,19 +381,20 @@ function patientView() {
         let raw = null;
         try { raw = await callLlm(f.request.system, f.request.user); } catch (e) { raw = null; }
         const r2 = patientReduce(st, raw ? { type: 'LLM_RESULT', raw } : { type: 'LLM_FAILED' }, ctx()); st = r2.state;
-        for (const g of r2.effects) if (g.type === 'speak') { lastSay = g.text; render(); await speak(g.text, L()); }
+        for (const g of r2.effects) if (g.type === 'speak') { lastSay = g.text; render(); phase('SPEECH_STARTED'); render(); await speak(g.text, L()); phase('SPEECH_ENDED'); }
       }
       else if (f.type === 'save') { db.patients = db.patients.filter(p => p.id !== st.id).concat([clone(st)]); saveDb(); }
       else if (f.type === 'delete_all') { db.patients = db.patients.filter(p => p.id !== st.id); saveDb(); }
     }
-    skipSpeech = false; setStatus(''); render();
+    skipSpeech = false; setStatus(''); if (st.phase !== 'idle') phase('SPEECH_ENDED'); render();
   }
   async function autoListen() {
-    if (!stepListens(st) || st.textbox || skipSpeech) { if (skipSpeech) { skipSpeech = false; } else return; }
-    if (!stepListens(st) || st.textbox || sttEngine() === 'typing') { render(); return; }
-    const my = ++listenSeq; setStatus('🎤 ...'); el.live.textContent = '';
+    if (!stepListens(st) || (st.textbox && st.step !== 'questions') || skipSpeech) { if (skipSpeech) { skipSpeech = false; } else return; }
+    if (!stepListens(st) || sttEngine() === 'typing') { render(); return; }
+    const my = ++listenSeq; phase('LISTEN_STARTED'); el.live.textContent = ''; render();
     const r = await listen(L());
     if (my !== listenSeq) return;
+    phase('LISTEN_ENDED'); render();
     if (r.cancel) return;
     if (r.typing) { render(); return; }
     if (r.timeout) push({ type: 'TIMEOUT' });
@@ -384,14 +429,15 @@ function doctorView(tab) {
 }
 const LANG_NAME = code => (LANGS.find(l => l.code === code) || {}).name || '';
 function tabQueue(rerender) {
-  const q = buildDoctorQueue(db.patients);
+  const q = buildDoctorQueue(db.patients, Date.now());
   const sel = db.patients.find(p => p.id === selected && p.submitted);
   const rows = q.map(i => {
     const p = db.patients.find(x => x.id === i.id) || {};
     return h('li', { class: 'tok' + (i.id === selected ? ' sel' : '') + (i.seen ? ' seen' : '') + (i.flagged ? ' flagged' : '') },
       h('button', { class: 'tok-open', 'aria-label': 'Open token ' + i.token + (i.flagged ? ', red flag' : '') + (i.seen ? ', seen' : ''), 'aria-current': i.id === selected ? 'true' : false, onclick: () => { selected = i.id; rerender(); } },
         led(i.token), h('span', { class: 'tok-meta' }, h('span', { class: 'tok-c' }, (p.complaints || []).join('; ')),
-          h('span', { class: 'tok-tags' }, i.flagged ? h('span', { class: 'badge flag' }, 'Red flag') : null, i.seen ? h('span', { class: 'stamp' }, 'seen') : null))),
+          h('span', { class: 'tok-tags' }, i.ageSex ? h('span', { class: 'tok-age' }, i.ageSex) : null, i.waitingMin != null ? h('span', { class: 'tok-wait' }, 'waiting ' + i.waitingMin + ' min') : null,
+            i.flagged ? h('span', { class: 'badge flag' }, 'Red flag') : null, i.seen ? h('span', { class: 'stamp' }, 'seen') : null))),
       h('button', { class: 'text-btn tok-seen', onclick: () => { const x = db.patients.find(y => y.id === i.id); x.seen = !x.seen; saveDb(); rerender(); } }, 'Mark seen'));
   });
   const board = h('aside', { class: 'board', 'aria-label': 'Queue (token order)' },
@@ -401,21 +447,26 @@ function tabQueue(rerender) {
     : h('div', { class: 'parcha empty' }, h('p', {}, q.length ? 'Select a token on the board to open its summary.' : 'No submitted patients yet.'))));
 }
 function summaryCard(p, rerender) {
-  const s = buildSummary(p, db.bank), flagged = !!(p.flags && p.flags.length);
-  const label = { said: 'said', denied: 'denied', not_asked: 'not asked', dont_know: "don't know" };
-  return h('article', { class: 'parcha' },
+  const s = buildSummary(p, db.bank), flagged = !!(p.flags && p.flags.length), g = s.gaps;
+  const art = h('article', { class: 'parcha' });
+  const goto = k => { const r = art.querySelector('[data-row="' + k + '"]'); if (r) { r.scrollIntoView({ block: 'center' }); r.classList.add('hl'); setTimeout(() => r.classList.remove('hl'), 1500); } };
+  const gap = (keys, n, cls) => keys.length ? h('span', { class: 'gap ' + cls }, h('button', { class: 'text-btn gap-link', onclick: () => goto(keys[0]) }, keys.length + ' ' + n)) : null;
+  const gapParts = [gap(g.notAsked, 'not asked', 'not-asked'), gap(g.dontKnow, "don't know", 'dont-know'), gap(g.needsCheck, 'needs check', 'needs-check')].filter(Boolean);
+  art.append(...[
     h('header', { class: 'sheet-head' }, led(s.token, 'lg'),
       h('div', { class: 'sheet-id' }, h('h2', { class: 'sheet-title' }, 'Token ' + s.token + ' summary'),
-        h('p', { class: 'sheet-meta' }, h('span', {}, LANG_NAME(p.lang)), h('span', {}, p.who === 'family' ? 'Told by a family member' : 'Told by the patient'), flagged ? h('span', { class: 'badge flag' }, 'Red flag') : null))),
+        h('p', { class: 'sheet-meta' }, s.ageSex ? h('span', { class: 'sheet-agesex' }, s.ageSex) : null, h('span', {}, LANG_NAME(p.lang)), h('span', {}, p.who === 'family' ? 'Told by a family member' : 'Told by the patient'), flagged ? h('span', { class: 'badge flag' }, 'Red flag') : null))),
+    s.asked.length ? h('section', { class: 'asked' }, h('h3', {}, 'Patient asked the doctor'), h('ul', {}, s.asked.map(a => h('li', { class: 'voice' }, a)))) : null,
+    gapParts.length ? h('p', { class: 'gaps' }, h('span', { class: 'gaps-label' }, 'Gaps: '), gapParts.map((x, i) => [i ? ' \u00b7 ' : null, x])) : null,
     s.complaints.length ? h('section', { class: 'complaint' }, h('h3', {}, 'Complaints'), h('p', { class: 'complaint-text' }, s.complaints.join('; '))) : null,
-    h('ol', { class: 'lines' }, s.lines.map(l => h('li', { class: 'line ' + l.status + (l.badge ? ' needs' : '') + (l.incorrect ? ' incorrect' : '') },
-      h('div', { class: 'l-q' }, h('span', { class: 'qq' }, l.question), l.aiTag ? h('span', { class: 'badge ai' }, 'AI-suggested · ' + l.aiTag) : null),
-      h('div', { class: 'st ' + l.status }, label[l.status] || l.status),
+    h('ol', { class: 'lines' }, s.lines.map(l => h('li', { class: 'line ' + l.status + (l.badge ? ' needs' : '') + (l.incorrect ? ' incorrect' : ''), 'data-row': l.key },
+      h('div', { class: 'l-q' }, h('span', { class: 'qq' }, l.question), l.aiTag ? h('span', { class: 'badge ai' }, 'AI-suggested \u00b7 ' + l.aiTag) : null),
+      l.chip ? h('div', { class: 'st ' + l.status }, l.chip) : null,
       h('div', { class: 'l-a' }, l.cleaned ? h('p', { class: 'cleaned' }, l.cleaned) : null,
-        l.quote ? h('p', { class: 'quote' }, h('span', { class: 'quote-by' }, 'Patient said: '), h('span', { class: 'voice' }, '“' + l.quote + '”')) : null,
+        l.quote ? h('p', { class: 'quote' }, h('span', { class: 'quote-by' }, 'Patient said: '), h('span', { class: 'voice' }, '\u201c' + l.quote + '\u201d')) : null,
         l.badge || l.incorrect ? h('p', { class: 'l-flags' }, l.badge ? h('span', { class: 'badge check' }, l.badge) : null, l.incorrect ? h('span', { class: 'inc-note' }, '(marked incorrect)') : null) : null),
-      h('button', { class: 'text-btn l-act', 'aria-label': (l.incorrect ? 'Undo incorrect: ' : 'Mark incorrect: ') + l.question, onclick: () => { const i = db.patients.findIndex(x => x.id === p.id); db.patients[i] = markLineIncorrect(db.patients[i], l.key); saveDb(); rerender(); } }, l.incorrect ? 'Undo' : 'Incorrect')))),
-    (p.savedForDoctor || []).length ? h('section', { class: 'asked' }, h('h3', {}, 'Patient asked the doctor'), h('p', { class: 'voice' }, p.savedForDoctor.join(' | '))) : null);
+      h('button', { class: 'text-btn l-act', 'aria-label': (l.incorrect ? 'Undo incorrect: ' : 'Mark incorrect: ') + l.question, onclick: () => { const i = db.patients.findIndex(x => x.id === p.id); db.patients[i] = markLineIncorrect(db.patients[i], l.key); saveDb(); rerender(); } }, l.incorrect ? 'Undo' : 'Incorrect'))))].filter(Boolean));
+  return art;
 }
 function tabBank(rerender) {
   const list = h('ol', { class: 'sheet list' }), out = [h('h1', { class: 'page-title' }, 'Question bank (your order)'), list];
@@ -491,12 +542,15 @@ function voicesCard() {
 // ================================================================== NURSE
 function nurseView() { const re = () => mount(shell('nurse', nurseBody(re))); re(); }
 function nurseBody(rerender) {
-  const alerts = buildNurseAlerts(db.patients, db.nurseLog), labels = { see_earlier: 'See earlier', keep_in_queue: 'Keep in queue', send_to_emergency: 'Send to emergency' };
+  const alerts = buildNurseAlerts(db.patients, db.nurseLog, Date.now()), labels = Object.fromEntries(Object.keys(NURSE_ACTION_INFO).map(k => [k, NURSE_ACTION_INFO[k].label]));
   const main = [h('h1', { class: 'page-title' }, 'Nurse alerts')];
   if (!alerts.length) main.push(h('p', { class: 'muted empty-note' }, 'No open alerts.'));
-  alerts.forEach(a => main.push(h('article', { class: 'alert' }, h('header', { class: 'alert-head' }, led(a.token, 'md'), h('h2', {}, 'Token ' + a.token), h('span', { class: 'badge flag' }, 'Red flag')),
-    h('p', { class: 'alert-quote' }, h('span', { class: 'quote-by' }, 'Patient said: '), h('span', { class: 'voice' }, '“' + a.quote + '”')), h('p', { class: 'muted' }, a.consistencyNote),
-    h('div', { class: 'row actions' }, a.actions.map(ac => h('button', { class: ac === 'send_to_emergency' ? 'danger' : '', onclick: () => { db.nurseLog = recordNurseAction(db.nurseLog, { patientId: a.patientId, token: a.token, action: ac, at: Date.now() }); saveDb(); rerender(); } }, labels[ac]))))));
+  alerts.forEach(a => main.push(h('article', { class: 'alert' + (a.unsure ? ' unsure' : '') }, h('header', { class: 'alert-head' }, led(a.token, 'md'), h('h2', {}, 'Token ' + a.token), h('span', { class: 'badge flag' }, 'Red flag'),
+      a.unsure ? h('span', { class: 'badge unsure' }, 'Unsure') : null, a.ageSex ? h('span', { class: 'alert-agesex' }, a.ageSex) : null, a.waitingMin != null ? h('span', { class: 'alert-wait' }, 'waiting ' + a.waitingMin + ' min') : null),
+    h('p', { class: 'alert-matched' }, a.matchedText),
+    h('p', { class: 'alert-quote' }, h('span', { class: 'quote-by' }, 'Patient said: '), h('span', { class: 'voice' }, '\u201c' + a.quote + '\u201d')), h('p', { class: 'muted' }, a.consistencyNote),
+    h('div', { class: 'row actions' }, a.actionInfo.map(ac => h('div', { class: 'action' }, h('button', { class: ac.id === 'send_to_emergency' ? 'danger' : '', onclick: () => { db.nurseLog = recordNurseAction(db.nurseLog, { patientId: a.patientId, token: a.token, action: ac.id, at: Date.now() }); saveDb(); rerender(); } }, ac.label),
+      h('span', { class: 'action-hint' }, ac.hint)))))));
   const words = h('input', { placeholder: 'Words the patient said that should have been flagged', 'aria-label': 'Words the patient said that should have been flagged' });
   const side = [h('div', { class: 'card' }, h('h2', {}, 'Missed red flag'), words, h('button', { onclick: () => { if (!words.value.trim()) return; db.proposals.push(proposeMissedRedFlag(words.value)); saveDb(); words.value = ''; alert('Sent to the doctor for approval.'); } }, 'Propose phrase'))];
   const log = h('ol', { class: 'log' }); side.push(h('div', { class: 'card' }, h('h2', {}, 'Log'), log));
@@ -522,13 +576,13 @@ function tabDemo(rerender) {
           if (f.type === 'llm') { const r2 = patientReduce(st, { type: 'LLM_RESULT', raw: JSON.stringify(sc.llm) }, ctx0()); st = r2.state; for (const g of r2.effects) if (g.type === 'speak') { line('nb', g.text); await speak(g.text, st.lang); } }
         }
       };
-      await run({ type: 'START' }); await run({ type: 'LANG_CHOSEN', lang: sc.lang }); await run({ type: 'WHO_CHOSEN', who: sc.who });
+      await run({ type: 'START' }); await run({ type: 'LANG_CHOSEN', lang: sc.lang }); await run({ type: 'WHO_CHOSEN', who: sc.who }); await run({ type: 'AGE_CHOSEN', band: sc.age || null }); await run({ type: 'SEX_CHOSEN', sex: sc.sex || null });
       for (const u of sc.utterances) { line('pt', u); await speak(u, sc.lang, { pitch: 1.35 }); await run({ type: 'UTTERANCE', text: u, confidence: 0.9 }); }
       await run({ type: 'SUBMIT' });
     }
     btn.disabled = false; saveDb();
   };
-  return [h('h1', { class: 'page-title' }, 'Demo'), h('p', { class: 'muted lede' }, 'Plays the fever patient, the stomach-pain patient ("Khoon nahi aaya": no flag) and a family member ("seene mein dard, saans phool rahi": flag). Results appear in Queue and Nurse like real patients.'), h('div', { class: 'row' }, btn,
+  return [h('h1', { class: 'page-title' }, 'Demo'), h('p', { class: 'muted lede' }, 'Plays the fever patient (age and sex skipped), the stomach-pain patient (41\u201360, M; "Khoon nahi aaya": no flag) and a family member (60+, M) ("seene mein dard, saans phool rahi": flag). Results appear in Queue and Nurse like real patients.'), h('div', { class: 'row' }, btn,
     h('button', { onclick: () => { db.patients = db.patients.filter(p => !p.demo); saveDb(); rerender(); } }, 'Remove demo patients')), log];
 }
 
