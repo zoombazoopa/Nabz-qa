@@ -1,0 +1,90 @@
+# Nabz
+
+Nabz is a voice-first intake for the OPD waiting room. The patient (or a family member) picks a language, then talks or types to Nabz. It asks the questions the doctor chose, in the doctor's order, and writes down the patient's own words. The doctor gets a one-screen summary per token. A nurse sees red-flag alerts. Nabz never diagnoses and never gives the doctor hints.
+
+Nabz is a static site (HTML, CSS, ES modules), with no build step, served by nginx.
+
+![Doctor summary](docs/screenshots/doctor-summary.png)
+
+## Run it
+
+```
+docker compose up
+```
+
+Then open http://localhost:3000.
+
+There are no keys and no `.env` file needed. API keys are optional (see "Keys").
+
+## Try it in 2 minutes
+
+1. **Demo tab.** Open `#doctor:demo` and press "Play demo". It plays 3 patients aloud: a fever patient, a stomach-pain patient who says "Khoon nahi aaya" (no flag), and a family member who says "seene mein dard, saans phool rahi" (red flag). They land in Queue and Nurse like real patients.
+2. **Patient flow.** Open `#patient`. Choose a language, say who is speaking, then describe the problem. Answer by typing, or by mic in Chrome (the mic needs `localhost` or https). "Bolna hai" cuts Nabz's speech short and starts listening.
+3. **Doctor queue and summary.** In Queue, tokens are in token order. Open one to see the summary: your question, said / denied / don't know / not asked, and the patient's exact words. "Incorrect" strikes a line. A flag only adds a badge.
+4. **Prescription.** In the Prescription tab, write a prescription and an explanation, tick both consents, and save. On the patient screen, enter the token and press **Suniye** (Nabz reads the prescription aloud) or **Poochiye** (the patient asks a question about the medicine).
+5. **Nurse.** The Nurse tab shows red-flag alerts with the exact quote. Actions: See earlier, Keep in queue, Send to emergency. The nurse can also propose a missed red-flag phrase for the doctor to approve.
+6. **`#patient`.** `http://localhost:3000/#patient` shows only the patient screen. It is the target for a QR code in the waiting room.
+
+## Keys (optional)
+
+- The Wispr Flow API key and the Anthropic key go in **Settings**. They are kept in your browser's localStorage and sent only with the request that needs them.
+- The browser can't call these APIs directly, so nginx proxies `/wispr/` to `platform-api.wisprflow.ai` and `/llm/` to `api.anthropic.com`. nginx access logging is off.
+- Without keys, Nabz falls back to browser speech (Web Speech), then to typing. Without an Anthropic key it uses keyword matching plus the doctor's question order.
+- `.env.example` is a placeholder only. Nothing reads it.
+
+## Architecture
+
+```
+index.html -> js/app.js (DOM, speech, network, storage)
+                 |-- js/core.js  (pure logic: red flags, reducer, guards, views)
+                 |-- js/data.js  (languages, strings, question bank, demo scripts)
+                 `-- css/style.css
+
+browser <-> nginx :3000 --/wispr/--> Wispr Flow REST
+                        --/llm/----> Anthropic Messages API
+state: localStorage only (no backend)
+```
+
+- `index.html`: loads the app.
+- `js/app.js`: patient, doctor and nurse screens, speech in and out, calls to the proxies, localStorage.
+- `js/core.js`: all decisions, with no DOM, network or storage. It is what the tests run.
+- `js/data.js`: the five languages (Hindi, Marathi, Telugu, Bengali, English), translated strings, the seed question bank, red-flag seed phrases and the 3 demo scripts.
+- `css/style.css`: the visual system.
+- `nginx.conf`, `Dockerfile`, `docker-compose.yml`: serve on :3000 and proxy the two APIs.
+- `tests/`: the test suites and `run.sh`.
+
+## Safety rules enforced in code
+
+- The patient screen never shows a red flag.
+- Red-flag detection is code, not the AI. It runs on every utterance before any AI call. If a negation is unclear, Nabz flags.
+- The AI can never clear a flag. It can only add one.
+- The queue stays in token order. A flag adds a badge and nothing else.
+- The doctor gets no hints and no diagnosis. AI output with any field beyond complaints, answers and questions is dropped, and diagnosis-like text is filtered out.
+- Questions come from the doctor's approved bank, in the doctor's order. A question the AI adds is capped at 6 in total and labelled "AI-suggested · not from your list". A question the doctor adds by voice is asked only after the doctor confirms it.
+- Every quote must be an exact substring of what the patient said. Otherwise the line shows "Needs check".
+- Unknown or possibly misheard medicine names show "Needs check".
+- A prescription is read aloud in another language only if the translation keeps every medicine name and number. Otherwise Nabz reads the original.
+- Medicine questions are answered only by quoting the doctor's prescription or explanation. Anything else is saved for the doctor.
+- A prescription is released to the patient only with the text, an explanation, the doctor's consent and the patient's consent.
+- The patient's name is never sent in an API payload.
+- Token numbers come from one persisted counter that never goes down.
+- A nurse's missed-red-flag proposal becomes a phrase only after the doctor approves it.
+
+## Tests
+
+```
+bash tests/run.sh
+```
+
+It runs on macOS JavaScriptCore, with no Node needed. Current result: 127 core tests and 42 edge-case tests, all passing.
+
+## Limits
+
+- Nabz has not been tested in a clinic. Nothing here is a pilot or a result.
+- The real Wispr Flow path and the mic paths need a key and Chrome. Without them you are using the typing and keyword fallbacks.
+- Dr. Mehta is a fictional demo doctor. The question bank is demo content, not clinical guidance.
+- Data lives in one browser's localStorage. There is no backend, no accounts and no sync between devices.
+
+## Built at
+
+Built during the India Runs on Voice hackathon (Nov 2026).
