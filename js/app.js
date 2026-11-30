@@ -17,9 +17,19 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function loadDb() {
   try { // banks saved before labels existed get the seed labels back (matched by id)
     const d = JSON.parse(localStorage.getItem(DBK));
-    if (d && d.bank) { d.bank.forEach(q => { const sd = BANK_SEED.find(b => b.id === q.id); if (sd) { if (!q.label) q.label = sd.label; if (!q.kind && sd.kind) q.kind = sd.kind; if (!q.options && sd.options) q.options = sd.options; } }); return d; }
+    if (d && d.bank) { addMissingSeeds(d.bank); d.bank.forEach(q => { const sd = BANK_SEED.find(b => b.id === q.id); if (sd) { if (!q.label) q.label = sd.label; if (!q.kind && sd.kind) q.kind = sd.kind; if (!q.options && sd.options) q.options = sd.options; } }); return d; }
   } catch (e) { /* fresh */ }
   return { patients: [], bank: clone(BANK_SEED), phrases: clone(RED_FLAG_SEEDS), nurseLog: [], rx: {}, proposals: [], tokenCounter: 0 };
+}
+// A bank saved before a seed question existed (e.g. the Chest / breathing topic) gets it back, after the last question of its topic.
+function addMissingSeeds(bank) {
+  BANK_SEED.forEach(sd => {
+    if (bank.some(q => q.id === sd.id)) return;
+    let at = -1; bank.forEach((q, i) => { if (q.topic === sd.topic) at = i; });
+    if (at < 0) at = bank.findIndex(q => q.topic === 'General') - 1; // a new topic goes before General
+    if (at < -1 || (at === -1 && !bank.some(q => q.topic === 'General'))) at = bank.length - 1;
+    bank.splice(at + 1, 0, clone(sd));
+  });
 }
 let db = loadDb();
 const saveDb = () => { // never let a stale copy lower the token counter
@@ -318,6 +328,7 @@ function start() {
   const r = route();
   if (r === 'patient') patientView();
   else if (r === 'staff' || r === 'nurse' || r === 'doctor:nurse') { if (r !== 'staff') location.replace('#staff'); else staffView(); } // old nurse routes lead to the staff journey
+  else if (r === 'doctor:rx') location.replace('#doctor:queue'); // the prescription lives on the queue sheet now
   else if (r === 'doctor' || r.startsWith('doctor:')) doctorView(r.startsWith('doctor:') ? r.slice(7) : 'queue');
   else homeView();
 }
@@ -528,7 +539,7 @@ function patientView() {
 }
 
 // ================================================================== DOCTOR VIEW
-const DOC_TABS = [['queue', 'Queue'], ['bank', 'Questions'], ['rx', 'Prescription'], ['flags', 'Red flags']];
+const DOC_TABS = [['queue', 'Queue'], ['bank', 'Questions'], ['flags', 'Red flags']];
 function shell(active, ...body) {
   const link = location.origin + location.pathname + '#patient';
   const tab = (k, n, extra) => h('a', { href: '#doctor:' + k, class: 'nav-link' + (k === active ? ' active' : ''), 'aria-current': k === active ? 'page' : false }, n, extra);
@@ -546,22 +557,22 @@ function shell(active, ...body) {
 }
 let selected = null;
 function doctorView(tab) {
-  const views = { queue: tabQueue, bank: tabBank, rx: tabRx, flags: tabFlags, demo: tabDemo, settings: tabSettings };
+  const views = { queue: tabQueue, bank: tabBank, flags: tabFlags, demo: tabDemo, settings: tabSettings };
   const rerender = () => mount(shell(tab, (views[tab] || tabQueue)(rerender)));
   rerender();
-  if (tab !== 'demo') liveRefresh(rerender, () => tab === 'rx' && !!document.activeElement && ['SELECT', 'INPUT', 'TEXTAREA'].indexOf(document.activeElement.tagName) >= 0); // `selected` is module state, so the open patient stays open
+  if (tab !== 'demo') liveRefresh(rerender, () => { const a = document.activeElement; return !!document.querySelector('.rx-panel[data-dirty]') || (!!a && !!a.closest && !!a.closest('.rx-panel')); }); // never wipe a prescription being written // `selected` is module state, so the open patient stays open
 }
 const LANG_NAME = code => (LANGS.find(l => l.code === code) || {}).name || '';
 function tabQueue(rerender) {
-  const q = buildDoctorQueue(db.patients, Date.now());
+  const q = buildDoctorQueue(db.patients, Date.now(), db.rx);
   const sel = db.patients.find(p => p.id === selected && p.submitted);
   const rows = q.map(i => {
     const p = db.patients.find(x => x.id === i.id) || {};
-    return h('li', { class: 'tok' + (i.id === selected ? ' sel' : '') + (i.seen ? ' seen' : '') + (i.flagged ? ' flagged' : '') },
+    return h('li', { 'data-id': i.id, class: 'tok' + (i.id === selected ? ' sel' : '') + (i.seen ? ' seen' : '') + (i.flagged ? ' flagged' : '') },
       h('button', { class: 'tok-open', 'aria-label': 'Open token ' + i.token + (i.flagged ? ', red flag' : '') + (i.seen ? ', seen' : ''), 'aria-current': i.id === selected ? 'true' : false, onclick: () => { selected = i.id; rerender(); } },
         led(i.token), h('span', { class: 'tok-meta' }, h('span', { class: 'tok-c' }, (p.complaints || []).join('; ')),
-          h('span', { class: 'tok-tags' }, i.ageSex ? h('span', { class: 'tok-age' }, i.ageSex) : null, i.waitingMin != null ? h('span', { class: 'tok-wait' }, 'waiting ' + i.waitingMin + ' min') : null,
-            i.flagged ? h('span', { class: 'badge flag' }, 'Red flag') : null, i.seen ? h('span', { class: 'stamp' }, 'seen') : null))),
+          h('span', { class: 'tok-tags' }, i.age ? h('span', { class: 'tok-age' }, i.age) : null, sexChip(i.sex, 'tok-sex'), i.waitingMin != null ? h('span', { class: 'tok-wait' }, 'waiting ' + i.waitingMin + ' min') : null,
+            h('span', { class: 'rx-mark', hidden: !i.rxReleased }, '\u211e released'), i.flagged ? h('span', { class: 'badge flag' }, 'Red flag') : null, i.seen ? h('span', { class: 'stamp' }, 'seen') : null))),
       h('button', { class: 'text-btn tok-seen', onclick: () => { const x = db.patients.find(y => y.id === i.id); x.seen = !x.seen; touchStamp(x); saveDb(); rerender(); } }, 'Mark seen'));
   });
   const board = h('aside', { class: 'board', 'aria-label': 'Queue (token order)' },
@@ -570,16 +581,19 @@ function tabQueue(rerender) {
   return h('div', { class: 'desk' }, board, h('section', { class: 'sheetcol', 'aria-live': 'polite' }, sel ? summaryCard(sel, rerender)
     : h('div', { class: 'parcha empty' }, h('p', {}, q.length ? 'Select a token on the board to open its summary.' : 'No submitted patients yet.'))));
 }
+// Sex as a short word (M / F / Other) wherever it is known, even when the age was skipped.
+const sexChip = (sex, cls) => sex ? h('span', { class: cls, title: 'Sex' }, h('span', { class: 'sx-lbl', 'aria-hidden': 'true' }, 'sex '), sex) : null;
 function summaryCard(p, rerender) {
   const s = buildSummary(p, db.bank), flagged = !!(p.flags && p.flags.length), g = s.gaps;
-  const art = h('article', { class: 'parcha' });
+  const art = h('article', { class: 'parcha' }), rx = rxPanel(p);
   const goto = k => { const r = art.querySelector('[data-row="' + k + '"]'); if (r) { r.scrollIntoView({ block: 'center' }); r.classList.add('hl'); setTimeout(() => r.classList.remove('hl'), 1500); } };
   const gap = (keys, n, cls) => keys.length ? h('span', { class: 'gap ' + cls }, h('button', { class: 'gap-link', 'aria-label': keys.length + ' ' + n, onclick: () => goto(keys[0]) }, h('span', { class: 'win num', 'aria-hidden': 'true' }, keys.length), h('span', { class: 'gap-n', 'aria-hidden': 'true' }, n))) : null;
   const gapParts = [gap(g.notAsked, 'not asked', 'not-asked'), gap(g.dontKnow, "don't know", 'dont-know'), gap(g.needsCheck, 'needs check', 'needs-check')].filter(Boolean);
   art.append(...[
     h('header', { class: 'sheet-head' }, led(s.token, 'lg'),
       h('div', { class: 'sheet-id' }, h('h2', { class: 'sheet-title' }, 'Token ' + s.token + ' summary'),
-        h('p', { class: 'sheet-meta' }, s.ageSex ? h('span', { class: 'sheet-agesex' }, s.ageSex) : null, h('span', {}, LANG_NAME(p.lang)), h('span', {}, p.who === 'family' ? 'Told by a family member' : 'Told by the patient'), flagged ? h('span', { class: 'badge flag' }, 'Red flag') : null))),
+        h('p', { class: 'sheet-meta' }, s.age ? h('span', { class: 'sheet-agesex' }, s.age) : null, sexChip(s.sex, 'sheet-sex'), h('span', {}, LANG_NAME(p.lang)), h('span', {}, p.who === 'family' ? 'Told by a family member' : 'Told by the patient'), flagged ? h('span', { class: 'badge flag' }, 'Red flag') : null)),
+      h('button', { class: 'key rx-jump', onclick: rx.open }, '\u211e Write prescription')),
     s.asked.length ? h('section', { class: 'asked' }, h('h3', {}, 'Patient asked the doctor'), h('ul', {}, s.asked.map(a => h('li', { class: quoteCls(a) }, '\u201c' + a + '\u201d')))) : null,
     gapParts.length ? h('div', { class: 'gaps', role: 'group', 'aria-label': 'Gaps' }, gapParts) : null,
     s.complaints.length ? h('section', { class: 'complaint' }, h('h3', {}, 'Complaints'), h('p', { class: 'complaint-text' }, s.complaints.join('; '))) : null,
@@ -590,7 +604,7 @@ function summaryCard(p, rerender) {
       h('div', { class: 'l-a' }, l.cleaned ? h('p', { class: 'cleaned' }, l.cleaned) : null,
         l.quote ? h('p', { class: 'quote' }, h('span', { class: 'quote-by' }, 'Patient said: '), h('span', { class: quoteCls(l.quote) }, '\u201c' + l.quote + '\u201d')) : null,
         l.badge || l.incorrect ? h('p', { class: 'l-flags' }, l.badge ? h('span', { class: 'badge check' }, l.badge) : null, l.incorrect ? h('span', { class: 'inc-note' }, '(marked incorrect)') : null) : null),
-      h('button', { class: 'text-btn l-act', 'aria-label': (l.incorrect ? 'Undo incorrect: ' : 'Mark incorrect: ') + l.question, onclick: () => { const i = db.patients.findIndex(x => x.id === p.id); db.patients[i] = touchStamp(markLineIncorrect(db.patients[i], l.key)); saveDb(); rerender(); } }, l.incorrect ? 'Undo' : 'Incorrect'))))].filter(Boolean));
+      h('button', { class: 'text-btn l-act', 'aria-label': (l.incorrect ? 'Undo incorrect: ' : 'Mark incorrect: ') + l.question, onclick: () => { const i = db.patients.findIndex(x => x.id === p.id); db.patients[i] = touchStamp(markLineIncorrect(db.patients[i], l.key)); saveDb(); rerender(); } }, l.incorrect ? 'Undo' : 'Incorrect')))), rx.el].filter(Boolean));
   return art;
 }
 function tabBank(rerender) {
@@ -608,27 +622,33 @@ function tabBank(rerender) {
     h('p', { class: 'muted' }, 'It appears at the end of its topic with "Confirm"; it is only asked after you confirm.')));
   return out;
 }
-let rxSel = null;
-function tabRx(rerender) {
-  const q = buildDoctorQueue(db.patients), sel = h('select', {}, q.map(i => h('option', { value: i.token }, 'Token ' + i.token)));
-  const cur = () => db.rx[sel.value] || { text: '', explanation: '', doctorConsent: false, patientConsent: false };
-  const text = h('textarea', { placeholder: 'Tab Paracetamol 500 mg 1-0-1 for 3 days' }), expl = h('textarea', { placeholder: 'Yeh bukhar ke liye hai.' });
-  const dc = h('input', { type: 'checkbox' }), pc = h('input', { type: 'checkbox' }), warn = h('p', { class: 'badge check' }), info = h('div', { class: 'muted' });
-  const load = () => { const r = cur(); text.value = r.text; expl.value = r.explanation; dc.checked = r.doctorConsent; pc.checked = r.patientConsent;
-    const p = db.patients.find(x => String(x.token) === sel.value); info.textContent = p && p.savedForDoctor && p.savedForDoctor.length ? 'Saved patient questions: ' + p.savedForDoctor.join(' | ') : '';
-    const rq = (db.rx[sel.value] || {}).patientQuestions; if (rq && rq.length) info.textContent += ' Medicine questions for you: ' + rq.join(' | '); check(); };
+// The prescription panel at the bottom of the selected patient's sheet. Same rx logic and storage as before: db.rx[token].
+function rxPanel(p) {
+  const key = String(p.token), saved = () => db.rx[key] || { text: '', explanation: '', doctorConsent: false, patientConsent: false }, r0 = saved();
+  const text = h('textarea', { id: 'rx-text', placeholder: 'Tab Paracetamol 500 mg 1-0-1 for 3 days' }), expl = h('textarea', { id: 'rx-expl', placeholder: 'Yeh bukhar ke liye hai.' });
+  text.value = r0.text || ''; expl.value = r0.explanation || '';
+  const dc = h('input', { type: 'checkbox', id: 'rx-dc' }), pc = h('input', { type: 'checkbox', id: 'rx-pc' }), warn = h('p', { class: 'badge check' }), status = h('p', { class: 'rx-status', role: 'status' });
+  dc.checked = !!r0.doctorConsent; pc.checked = !!r0.patientConsent;
   const check = () => { const n = medicineNeedsCheck(text.value); warn.textContent = n.length ? 'Needs check: ' + n.join(', ') : ''; warn.style.display = n.length ? '' : 'none'; };
-  text.addEventListener('input', check); sel.addEventListener('change', () => { rxSel = sel.value; load(); });
-  const rec = h('button', { onclick: () => { if (!SR) { alert('Voice not supported; type the explanation.'); return; } const r = new SR(); r.lang = 'hi-IN'; r.onresult = e => { expl.value = e.results[0][0].transcript; }; r.start(); } }, 'Record explanation');
-  const status = h('p', {});
-  const save = () => { if (!sel.value) return; const old = db.rx[sel.value] || {}; db.rx[sel.value] = { ...old, text: text.value, explanation: expl.value, doctorConsent: dc.checked, patientConsent: pc.checked, updatedAt: now() }; saveDb();
-    const c = canReleasePrescription(db.rx[sel.value]); status.textContent = c.ok ? 'Saved. Patient can use Suniye / Poochiye.' : 'Saved, but not released. Missing: ' + c.missing.join(', '); };
-  if (rxSel != null && q.some(i => String(i.token) === String(rxSel))) sel.value = String(rxSel);
-  setTimeout(load, 0);
-  const fld = (id, lab, el) => { el.id = id; return h('div', { class: 'field' }, h('label', { for: id }, lab), el); };
-  return [h('h1', { class: 'page-title' }, 'Prescription'), q.length ? null : h('p', { class: 'muted' }, 'No submitted patients yet.'), h('div', { class: 'card rx' }, fld('rx-pt', 'Patient', sel), fld('rx-text', 'Prescription', text), warn,
-    fld('rx-expl', 'Explanation (patient hears this when asking why)', expl), h('div', { class: 'row' }, rec), info,
-    h('div', { class: 'consents' }, h('label', { class: 'check' }, dc, ' Doctor consent to release'), h('label', { class: 'check' }, pc, ' Patient consent')), h('div', { class: 'row savebar' }, h('button', { class: 'primary', onclick: save }, 'Save'), status))];
+  text.addEventListener('input', check); check();
+  [text, expl, dc, pc].forEach(x => x.addEventListener('input', () => { el.dataset.dirty = '1'; })); // unsaved edits: a live refresh must not wipe them
+  const rec = h('button', { class: 'key', onclick: () => { if (!SR) { alert('Voice not supported; type the explanation.'); return; } const r = new SR(); r.lang = 'hi-IN'; r.onresult = e => { expl.value = e.results[0][0].transcript; }; r.start(); } }, 'Record explanation');
+  // Saved Poochiye questions: what the patient saved for the doctor, and medicine questions asked after release.
+  const asked = (p.savedForDoctor || []).concat((db.rx[key] || {}).patientQuestions || []);
+  const save = () => {
+    delete el.dataset.dirty; const old = db.rx[key] || {}; db.rx[key] = { ...old, text: text.value, explanation: expl.value, doctorConsent: dc.checked, patientConsent: pc.checked, updatedAt: now() }; saveDb();
+    const c = canReleasePrescription(db.rx[key]); status.textContent = c.ok ? 'Saved and released. The patient can use Suniye / Poochiye.' : 'Saved, but not released. Missing: ' + c.missing.join(', ');
+    const mark = document.querySelector('.tok[data-id="' + p.id + '"] .rx-mark'); if (mark) mark.hidden = !c.ok; // the queue row shows it at once, no re-render
+  };
+  const fld = (id, lab, el) => h('div', { class: 'field' }, h('label', { for: id }, lab), el);
+  const el = h('section', { class: 'rx-panel', id: 'rx-panel', 'aria-label': 'Prescription for token ' + p.token },
+    h('h3', { class: 'rx-title' }, '℞ Prescription · token ' + p.token),
+    fld('rx-text', 'Prescription', text), warn,
+    fld('rx-expl', 'Explanation (patient hears this when asking why)', expl), h('div', { class: 'row' }, rec),
+    asked.length ? h('div', { class: 'rx-asked' }, h('h4', {}, 'Saved Poochiye questions'), h('ul', {}, asked.map(a => h('li', { class: quoteCls(a) }, '“' + a + '”')))) : null,
+    h('div', { class: 'consents' }, h('label', { class: 'check' }, dc, ' Doctor consent to release'), h('label', { class: 'check' }, pc, ' Patient consent')),
+    h('div', { class: 'row savebar' }, h('button', { class: 'primary', onclick: save }, 'Release / save'), status));
+  return { el, open: () => { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); text.focus({ preventScroll: true }); } };
 }
 function tabFlags(rerender) {
   const plist = h('ul', { class: 'sheet list phrases' }), out = [h('h1', { class: 'page-title' }, 'Red-flag phrases (editable)'), plist];
@@ -704,7 +724,7 @@ function nurseBody(rerender) {
   const main = [h('h1', { class: 'page-title' }, 'Nurse alerts')];
   if (!alerts.length) main.push(h('p', { class: 'muted empty-note' }, 'No open alerts.'));
   alerts.forEach(a => main.push(h('article', { class: 'alert' + (a.unsure ? ' unsure' : '') }, h('header', { class: 'alert-head' }, led(a.token, 'md'), h('h2', {}, 'Token ' + a.token), h('span', { class: 'badge flag' }, 'Red flag'),
-      a.unsure ? h('span', { class: 'badge unsure' }, 'Unsure') : null, a.ageSex ? h('span', { class: 'alert-agesex' }, a.ageSex) : null, a.waitingMin != null ? h('span', { class: 'alert-wait' }, 'waiting ' + a.waitingMin + ' min') : null),
+      a.unsure ? h('span', { class: 'badge unsure' }, 'Unsure') : null, a.age ? h('span', { class: 'alert-agesex' }, a.age) : null, sexChip(a.sex, 'alert-sex'), a.waitingMin != null ? h('span', { class: 'alert-wait' }, 'waiting ' + a.waitingMin + ' min') : null),
     h('p', { class: 'alert-matched' }, a.matchedText),
     h('p', { class: 'alert-quote' }, h('span', { class: 'quote-by' }, 'Patient said: '), h('span', { class: quoteCls(a.quote) }, '\u201c' + a.quote + '\u201d')), h('p', { class: 'muted' }, a.consistencyNote),
     h('div', { class: 'row actions' }, a.actionInfo.map(ac => h('div', { class: 'action' }, h('button', { class: ac.id === 'send_to_emergency' ? 'danger' : '', onclick: () => { db.nurseLog = recordNurseAction(db.nurseLog, { patientId: a.patientId, token: a.token, action: ac.id, at: Date.now() }); saveDb(); rerender(); } }, ac.label),

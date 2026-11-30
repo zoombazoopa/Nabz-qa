@@ -336,7 +336,7 @@ p.badge{display:flex;width:fit-content;margin:.5em 0}
 
 .sheetcol{padding:16px 24px 18px 22px;overflow:auto;min-width:0}
 .parcha{background:var(--paper);border:6px solid var(--bezel);border-radius:16px;box-shadow:inset 0 2px 3px rgba(0,0,0,.22);padding:16px 22px 18px;color:var(--lcd-ink);min-height:100%;
-  display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);grid-template-areas:"head gaps" "complaint asked" "lh lh" "lines lines";align-content:start}
+  display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);grid-template-areas:"head gaps" "complaint asked" "lh lh" "lines lines" "rx rx";align-content:start}
 .parcha.empty{display:grid;place-items:center;grid-template-areas:none;grid-template-columns:1fr;color:var(--lcd-dim);font-size:15px}
 .sheet-head{grid-area:head;display:flex;align-items:flex-end;gap:22px;padding-bottom:12px;border-bottom:1px solid #BFC0B6;box-shadow:0 1px 0 #fff}
 .sheet-head .led{line-height:.85}
@@ -374,6 +374,7 @@ p.badge{display:flex;width:fit-content;margin:.5em 0}
 .st.said::before{background:var(--lcd-ink)}
 .st.denied::before{border:2px solid var(--lcd-ink)}
 .st.dont_know::before{border:5px solid;border-color:var(--lcd-ink) transparent transparent var(--lcd-ink);transform:rotate(-45deg);box-shadow:0 0 0 1.5px var(--lcd-ink)}
+.st.none::before{border:2px solid var(--lcd-ink);background:var(--lcd-ink);box-shadow:inset 0 0 0 2px var(--paper)}
 .st.not_asked{color:var(--lcd-dim)}
 .st.not_asked::before{border:2px dashed var(--lcd-dim)}
 .l-act{grid-column:6;grid-row:1;justify-self:end;opacity:0;color:var(--lcd-dim)}
@@ -470,3 +471,20 @@ p.badge{display:flex;width:fit-content;margin:.5em 0}
 .sync-ind{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:var(--engrave);text-transform:lowercase;text-shadow:0 1px 0 var(--hi);white-space:nowrap;margin-right:4px}
 .sync-dot{width:9px;height:9px;border-radius:50%;border:2px solid var(--engrave);box-sizing:border-box;background:transparent}
 .sync-ind[data-on="true"] .sync-dot{background:var(--engrave)}
+
+/* ---------------------------------------------------------------- sex chip, rx marker, prescription panel on the sheet */
+.tok-sex,.sheet-sex,.alert-sex{font-weight:700;color:var(--key-dark)}
+.sx-lbl{font-weight:500;color:var(--muted);text-transform:lowercase}
+.sheet-sex .sx-lbl{color:var(--lcd-dim)}
+.rx-mark{font-weight:700;color:var(--engrave)}
+.rx-mark[hidden]{display:none}
+.rx-jump{margin:0 0 5px auto;align-self:flex-end;font-size:14px;min-height:40px;white-space:nowrap}
+.rx-panel{grid-area:rx;margin-top:22px;padding:16px 20px 12px;background:var(--paper);border:4px solid var(--bezel);border-radius:14px;box-shadow:inset 0 2px 3px rgba(0,0,0,.18);scroll-margin-top:12px}
+.rx-title{font-size:13px;font-weight:600;color:var(--lcd-dim);text-transform:lowercase;margin-bottom:10px}
+.rx-panel textarea{min-height:5em}
+.rx-panel .row{margin-top:12px}
+.rx-asked{margin-top:14px;padding-left:14px;border-left:2px solid #C9CABF}
+.rx-asked h4{font-size:12px;font-weight:600;color:var(--lcd-dim);text-transform:lowercase;margin-bottom:2px}
+.rx-asked li{font-size:16px;font-weight:500;line-height:1.4}
+.rx-asked li.nonlatin{font-style:normal}
+.rx-status{font-size:14px;font-weight:600;margin:0}
