@@ -1,0 +1,665 @@
+// Pure logic for Nabz. Imports only from data.js. No DOM, no network, no storage.
+import {
+  LANGS, RED_FLAG_SEEDS, NEGATORS, UNSURE_MARKERS, CLAUSE_WORDS, FILLER_WORDS, STR, LANG_MARKERS, SCRIPT_LANG,
+  YES_WORDS, NO_WORDS, DONT_KNOW, NOT_UNDERSTOOD, DIAGNOSIS_REQUESTS, WHY_WORDS, HOW_WORDS, KNOWN_MEDICINES,
+} from './data.js';
+
+// =====================================================================
+// Policy constants (error handling decisions live here, not in the UI)
+// =====================================================================
+export const ERROR_POLICY = {
+  silenceTimeoutMs: 8000,   // no answer in 8 seconds
+  noAnswerReasks: 1,        // ask once more, then mark "not asked"
+  maxFailedTries: 2,        // noise / silence / low confidence: after 2 tries show a text box
+  minConfidence: 0.5,
+  wisprMaxFailures: 2,      // then fall back to Web Speech without losing the transcript
+  wisprRetries: 1, wisprTimeoutMs: 15000,
+  llmRetries: 1, llmTimeoutMs: 20000,
+  maxQuestions: 6,
+  maxRecordMs: 20000,
+};
+export const NURSE_ACTIONS = ['see_earlier', 'keep_in_queue', 'send_to_emergency'];
+
+// =====================================================================
+// Text helpers
+// =====================================================================
+export function fmt(s, vars) {
+  return String(s == null ? '' : s).replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] != null ? vars[k] : m));
+}
+function cleanBase(text) {
+  return String(text == null ? '' : text).normalize('NFC').toLowerCase()
+    .replace(/['’`]/g, '').replace(/[-_\/()"“”]/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}\s,.;!?।|:]/gu, ' ');
+}
+function words(text) { return cleanBase(text).replace(/[,.;!?।|:]/g, ' ').split(/\s+/).filter(Boolean); }
+function phraseIn(tokens, phrase) { // contiguous exact match of a (multi-word) phrase
+  const seq = phrase.split(' ');
+  for (let s = 0; s + seq.length <= tokens.length; s++) {
+    let k = 0; while (k < seq.length && tokens[s + k] === seq[k]) k++;
+    if (k === seq.length) return s;
+  }
+  return -1;
+}
+function hasPhrase(text, list) { const t = words(text); return list.some(p => phraseIn(t, p) >= 0); }
+
+// =====================================================================
+// RED FLAGS  (code only; runs on every utterance before any LLM call)
+// =====================================================================
+function splitClauses(text) {
+  const out = [];
+  cleanBase(text).split(/[,.;!?।|:\n]+/).forEach(part => {
+    let cur = [];
+    part.split(/\s+/).filter(Boolean).forEach(tok => {
+      if (CLAUSE_WORDS.indexOf(tok) >= 0) { if (cur.length) out.push(cur); cur = []; } else cur.push(tok);
+    });
+    if (cur.length) out.push(cur);
+  });
+  return out;
+}
+function matchSeq(tokens, seq) { // allows one filler word between phrase words
+  for (let s = 0; s < tokens.length; s++) {
+    if (tokens[s] !== seq[0]) continue;
+    let i = s, k = 1, good = true;
+    while (k < seq.length) {
+      const n = i + 1;
+      if (tokens[n] === seq[k]) { i = n; k++; continue; }
+      if (FILLER_WORDS.indexOf(tokens[n]) >= 0 && tokens[n + 1] === seq[k]) { i = n + 1; k++; continue; }
+      good = false; break;
+    }
+    if (good) return { start: s, end: i };
+  }
+  return null;
+}
+function unsureMask(tokens) {
+  const mask = new Set();
+  UNSURE_MARKERS.forEach(m => {
+    const seq = m.split(' ');
+    for (let s = 0; s + seq.length <= tokens.length; s++) {
+      let k = 0; while (k < seq.length && tokens[s + k] === seq[k]) k++;
+      if (k === seq.length) for (let j = 0; j < seq.length; j++) mask.add(s + j);
+    }
+  });
+  return mask;
+}
+// A negator only counts inside the clause that holds the phrase. Unsure => always flag.
+export function detectRedFlags(text, phrases) {
+  const list = phrases || RED_FLAG_SEEDS;
+  const clauses = splitClauses(text);
+  const masks = clauses.map(unsureMask);
+  const pureMarker = clauses.map((c, i) => c.length > 0 && masks[i].size === c.length);
+  const hits = [];
+  clauses.forEach((tokens, ci) => {
+    list.forEach(ph => {
+      for (const term of ph.terms) {
+        const m = matchSeq(tokens, cleanBase(term).trim().split(/\s+/));
+        if (!m) continue;
+        let negated = false;
+        tokens.forEach((t, i) => { if ((i < m.start || i > m.end) && !masks[ci].has(i) && NEGATORS.indexOf(t) >= 0) negated = true; });
+        const unsure = masks[ci].size > 0 || (ci > 0 && pureMarker[ci - 1]) || (ci + 1 < clauses.length && pureMarker[ci + 1]);
+        hits.push({ phraseId: ph.id, label: ph.label, term, clause: tokens.join(' '), negated, unsure, flag: !negated || unsure });
+        break;
+      }
+    });
+  });
+  return { flagged: hits.some(h => h.flag), hits };
+}
+export function isRedFlag(text, phrases) { return detectRedFlags(text, phrases).flagged; }
+export function addRedFlagPhrase(phrases, p) {
+  const id = p.id || ('custom' + (phrases.length + 1));
+  return phrases.concat([{ id, label: p.label, terms: p.terms.map(t => cleanBase(t).trim()) }]);
+}
+// Nurse "Missed red flag": the missed words become a proposal the doctor must approve.
+export function proposeMissedRedFlag(wordsText, label) {
+  const t = cleanBase(wordsText).replace(/[,.;!?।|:]/g, ' ').trim().replace(/\s+/g, ' ');
+  return { status: 'proposed', label: label || 'Missed: ' + t, terms: [t] };
+}
+export function approveRedFlagProposal(phrases, proposal) {
+  if (!proposal || proposal.status !== 'proposed') return phrases;
+  return addRedFlagPhrase(phrases, { label: proposal.label, terms: proposal.terms });
+}
+// The LLM can never clear a flag: code flags are kept as-is; LLM may only add.
+export function mergeFlags(codeFlags, llmFlags) {
+  const out = (codeFlags || []).slice();
+  (Array.isArray(llmFlags) ? llmFlags : []).forEach(f => {
+    if (f && f.phraseId && !out.some(o => o.phraseId === f.phraseId && o.quote === f.quote)) out.push({ ...f, source: 'llm' });
+  });
+  return out;
+}
+
+// =====================================================================
+// QUOTE CHECK
+// =====================================================================
+function quoteNorm(s) { return words(s).join(' '); }
+export function verifyQuote(quote, transcript) {
+  const q = quoteNorm(quote);
+  if (!q) return false;
+  return (' ' + quoteNorm(transcript) + ' ').indexOf(' ' + q + ' ') >= 0;
+}
+
+// =====================================================================
+// Question text helpers
+// =====================================================================
+const SUBJ = { hi: ['Aapko', 'Unhe'], mr: ['तुम्हाला', 'त्यांना'], te: ['మీకు', 'వారికి'], bn: ['আপনার', 'ওনার'], en: ['you', 'they'] };
+export function questionText(q, lang, who) {
+  let t = q.text;
+  if (t && typeof t === 'object') t = t[lang] || t.en || t.hi || Object.values(t)[0] || '';
+  const subj = ((q.subject && q.subject[lang]) || SUBJ[lang] || SUBJ.en)[who === 'family' ? 1 : 0];
+  return fmt(t, { S: subj });
+}
+export function simplerQuestion(q, lang, who) {
+  const s = q.simple && q.simple[lang];
+  return (STR[lang] || STR.hi).simplerLead + ' ' + (s || questionText(q, lang, who));
+}
+function baseText(q) { return questionText(q, 'en', 'self'); }
+
+// =====================================================================
+// LLM request / guard / question plan
+// =====================================================================
+export function buildLlmRequest({ patientId, transcript, bank, lang }) {
+  const approved = (bank || []).filter(q => q.status === 'approved').map(q => ({ id: q.id, topic: q.topic, question: baseText(q) }));
+  const system = 'You extract structured intake data from a patient transcript for a doctor. Reply with JSON only: ' +
+    '{"complaints":[string],"answered":[{"bankId":string,"status":"said"|"denied"|"dont_know","quote":string}],' +
+    '"questions":[{"bankId":string}|{"text":string}]}. "quote" MUST be copied exactly, word for word, from the transcript, in the language it was spoken. ' +
+    'Do not translate or correct words; keep mixed languages as spoken. "answered" lists bank questions the patient already answered. ' +
+    '"questions" lists what to ask next: use bankId for the doctor\'s approved questions that are relevant to the complaint; add at most 2 new {"text"} questions only if essential, ' +
+    'written in the patient\'s language as a short question. NEVER give a diagnosis, advice, or any field other than these three. Never decide whether something is an emergency.';
+  return { patientId, lang, system, user: JSON.stringify({ patientId, language: lang, transcript, bank: approved }) };
+}
+export function assertNoName(payload, name) {
+  if (name && JSON.stringify(payload).toLowerCase().indexOf(String(name).toLowerCase()) >= 0) throw new Error('patient name found in API payload');
+  return true;
+}
+function parseJson(raw) {
+  if (raw && typeof raw === 'object') return raw;
+  let s = String(raw == null ? '' : raw).trim();
+  s = s.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+  const a = s.indexOf('{'), b = s.lastIndexOf('}');
+  if (a < 0 || b < a) return null;
+  try { return JSON.parse(s.slice(a, b + 1)); } catch (e) { return null; }
+}
+const DIAG_RE = /\b(diagnos|you (have|are suffering)|it is (malaria|dengue|typhoid|covid|cancer))/i;
+export function guardLlmOutput(raw, ctx) {
+  const o = parseJson(raw);
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return { ok: false, reason: 'invalid_json' };
+  const bank = ctx.bank || [], transcript = ctx.transcript || '';
+  const known = ['complaints', 'answered', 'questions'];
+  const dropped = Object.keys(o).filter(k => known.indexOf(k) < 0);
+  const approvedIds = bank.filter(q => q.status === 'approved').map(q => q.id);
+  const complaints = (Array.isArray(o.complaints) ? o.complaints : []).filter(c => typeof c === 'string' && c.trim() && !DIAG_RE.test(c)).map(c => c.trim().slice(0, 120)).slice(0, 5);
+  const seen = new Set(), answered = [];
+  (Array.isArray(o.answered) ? o.answered : []).forEach(a => {
+    if (!a || approvedIds.indexOf(a.bankId) < 0 || seen.has(a.bankId)) return;
+    const status = ['said', 'denied', 'dont_know'].indexOf(a.status) >= 0 ? a.status : 'said';
+    const quote = typeof a.quote === 'string' ? a.quote.trim() : '';
+    seen.add(a.bankId);
+    answered.push({ bankId: a.bankId, status, quote, quoteOk: verifyQuote(quote, transcript) });
+  });
+  const wanted = new Set(), invented = [];
+  const bankTexts = bank.map(q => quoteNorm(baseText(q).replace(/\byou\b/g, '')));
+  (Array.isArray(o.questions) ? o.questions : []).forEach(q => {
+    if (typeof q === 'string') q = approvedIds.indexOf(q) >= 0 ? { bankId: q } : { text: q };
+    if (!q || typeof q !== 'object') return;
+    if (q.bankId) { if (approvedIds.indexOf(q.bankId) >= 0) wanted.add(q.bankId); return; }
+    if (typeof q.text === 'string') {
+      let t = q.text.trim();
+      if (t.length < 3 || t.length > 140 || DIAG_RE.test(t)) return;
+      if (!/[?？]$/.test(t)) t += '?';
+      const n = quoteNorm(t);
+      if (bankTexts.indexOf(n) >= 0 || invented.some(i => quoteNorm(i.text) === n)) return;
+      invented.push({ text: t, tag: 'AI-suggested' });
+    }
+  });
+  const bankIds = approvedIds.filter(id => wanted.has(id));
+  return { ok: true, complaints, answered, bankIds, invented, dropped };
+}
+// Bank ids in bank order, answered ones skipped, invented ones tagged and last, max 6 in total.
+export function buildQuestionPlan(bank, guarded, max) {
+  const limit = max || ERROR_POLICY.maxQuestions;
+  const answered = new Set((guarded.answered || []).map(a => a.bankId));
+  let ids = (guarded.bankIds || []).filter(id => !answered.has(id));
+  const invented = guarded.invented || [];
+  if (!ids.length && !invented.length) {
+    const fb = fallbackPlan(bank, Array.from(answered), limit);
+    return fb;
+  }
+  const items = bank.filter(q => ids.indexOf(q.id) >= 0).map(q => ({ id: q.id, bankId: q.id, text: q.text, simple: q.simple, tag: null, source: 'bank' }));
+  invented.forEach((q, i) => items.push({ id: 'ai' + (i + 1), bankId: null, text: q.text, tag: 'AI-suggested', source: 'ai' }));
+  return items.slice(0, limit);
+}
+export function fallbackPlan(bank, answeredIds, max) {
+  const done = new Set(answeredIds || []);
+  return bank.filter(q => q.status === 'approved' && !done.has(q.id)).slice(0, max || ERROR_POLICY.maxQuestions)
+    .map(q => ({ id: q.id, bankId: q.id, text: q.text, simple: q.simple, tag: null, source: 'bank' }));
+}
+
+// =====================================================================
+// MEDICINES: extraction, translation check, "Needs check"
+// =====================================================================
+const RX_MARKERS = ['tab', 'tablet', 'tabs', 'cap', 'capsule', 'syp', 'syrup', 'inj', 'injection', 'drops', 'oint', 'ointment'];
+const SPEECH_MARKERS = ['goli', 'dawai', 'dawa', 'tablet', 'tab', 'syrup', 'syp'];
+const MED_CANON = {};
+KNOWN_MEDICINES.forEach(m => { MED_CANON[m.name] = m.name; m.aliases.forEach(a => { if (!MED_CANON[a.toLowerCase()]) MED_CANON[a.toLowerCase()] = m.name; }); });
+function canonMed(tok) { return MED_CANON[tok] || null; }
+function digitsToAscii(s) {
+  return String(s).replace(/[०-९]/g, c => String(c.charCodeAt(0) - 0x0966))
+    .replace(/[০-৯]/g, c => String(c.charCodeAt(0) - 0x09E6)).replace(/[౦-౯]/g, c => String(c.charCodeAt(0) - 0x0C66));
+}
+export function extractNumbers(text) { return (digitsToAscii(text).match(/\d+(?:\.\d+)?/g) || []).sort(); }
+function candidateMeds(text) { // names that follow tab/syp/... markers, plus every known medicine
+  const t = words(text), out = new Set();
+  t.forEach((tok, i) => {
+    const c = canonMed(tok); if (c) out.add(c);
+    if (RX_MARKERS.indexOf(tok) >= 0 && t[i + 1] && /^[a-z]{3,}$/.test(t[i + 1]) && RX_MARKERS.indexOf(t[i + 1]) < 0) out.add(canonMed(t[i + 1]) || t[i + 1]);
+  });
+  return Array.from(out);
+}
+export function extractMedicines(text) { return candidateMeds(text).sort(); }
+export function checkTranslation(original, translated) {
+  const om = extractMedicines(original), tm = extractMedicines(translated);
+  const missing = om.filter(m => tm.indexOf(m) < 0), added = tm.filter(m => om.indexOf(m) < 0);
+  const on = extractNumbers(original), tn = extractNumbers(translated);
+  const numbersOk = JSON.stringify(on) === JSON.stringify(tn);
+  const ok = !missing.length && !added.length && numbersOk;
+  return { ok, missing, added, numbersOk, reason: ok ? '' : (missing.length ? 'medicine dropped' : added.length ? 'medicine added' : 'numbers changed') };
+}
+// If the translation adds, drops or changes a medicine name or number, read the original.
+export function chooseSpokenPrescription(original, translated) {
+  if (!translated || !String(translated).trim()) return { text: original, usedOriginal: true, check: { ok: false, reason: 'no translation' } };
+  const check = checkTranslation(original, translated);
+  return check.ok ? { text: translated, usedOriginal: false, check } : { text: original, usedOriginal: true, check };
+}
+function editDistance(a, b) {
+  const dp = []; for (let i = 0; i <= a.length; i++) { dp[i] = [i]; }
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return dp[a.length][b.length];
+}
+// Unknown / possibly misheard medicine names (shown as "Needs check" to the doctor).
+export function medicineNeedsCheck(text) {
+  const t = words(text), out = new Set();
+  t.forEach((tok, i) => {
+    if (RX_MARKERS.indexOf(tok) >= 0 && t[i + 1] && /^[a-z]{3,}$/.test(t[i + 1]) && RX_MARKERS.indexOf(t[i + 1]) < 0 && !canonMed(t[i + 1])) out.add(t[i + 1]);
+    if (SPEECH_MARKERS.indexOf(t[i + 1]) >= 0 && /^[a-z]{5,}$/.test(tok) && !canonMed(tok) &&
+      KNOWN_MEDICINES.some(m => m.name.length >= 5 && editDistance(m.name, tok) <= 3)) out.add(tok);
+  });
+  return Array.from(out);
+}
+
+// =====================================================================
+// MEDICINE QUESTIONS: answer ONLY by quoting the prescription / explanation
+// =====================================================================
+const MED_REFS = ['dawai', 'dawa', 'dava', 'goli', 'gooli', 'tablet', 'tablets', 'tab', 'syrup', 'syp', 'medicine', 'medicines', 'capsule', 'yeh', 'ye', 'ise', 'isko', 'this', 'these', 'dose',
+  'leni', 'lena', 'khani', 'khana', 'lun', 'औषध', 'दवा', 'दवाई', 'गोली', 'यह', 'ये', 'इसे', 'गोळी', 'ही', 'हे', 'మందు', 'మాత్ర', 'ఇది', 'ওষুধ', 'এটা'];
+function frame(lang) { return STR[lang] || STR.hi; }
+export function answerMedicineQuestion(question, rec, lang) {
+  const F = frame(lang || 'hi');
+  const raw = String(question || '').trim();
+  const clauses = raw.split(/[?,;.।]+|\s(?:aur|and)\s/i).map(s => s.trim()).filter(Boolean);
+  const answers = [], saved = [];
+  const rxParts = String(rec.text || '').split(/\n|;|\.(?=\s|$)/).map(s => s.trim()).filter(Boolean);
+  (clauses.length ? clauses : [raw]).forEach(c => {
+    const t = words(c);
+    const why = WHY_WORDS.some(w => phraseIn(t, w) >= 0), how = HOW_WORDS.some(w => phraseIn(t, w) >= 0);
+    const meds = extractMedicines(rec.text || '');
+    const mentioned = meds.filter(m => t.indexOf(m) >= 0);
+    const about = t.some(w => MED_REFS.indexOf(w) >= 0) || mentioned.length > 0;
+    if (about && why && rec.explanation && String(rec.explanation).trim()) answers.push(F.doctorSaid + ' ' + String(rec.explanation).trim());
+    else if (about && how && rec.text && String(rec.text).trim()) {
+      const part = mentioned.length ? rxParts.filter(p => mentioned.some(m => words(p).indexOf(m) >= 0)) : [];
+      answers.push(F.doctorWrote + ' ' + (part.length ? part.join('. ') : String(rec.text).trim()));
+    } else saved.push(c + '?');
+  });
+  const uniq = answers.filter((a, i) => answers.indexOf(a) === i);
+  if (!uniq.length) return { kind: 'refer', text: F.askDoctor, saveForDoctor: saved.length ? saved : [raw], quotes: [] };
+  const text = uniq.join('\n') + (saved.length ? '\n' + F.askDoctor : '');
+  return { kind: saved.length ? 'mixed' : 'quote', text, saveForDoctor: saved, quotes: uniq };
+}
+export function canReleasePrescription(rec) {
+  const missing = [];
+  if (!rec || !String(rec.text || '').trim()) missing.push('text');
+  if (!rec || !String(rec.explanation || '').trim()) missing.push('explanation');
+  if (!rec || !rec.doctorConsent) missing.push('doctorConsent');
+  if (!rec || !rec.patientConsent) missing.push('patientConsent');
+  return { ok: missing.length === 0, missing };
+}
+
+// =====================================================================
+// DOCTOR SETUP: add a question by voice, approve proposed
+// =====================================================================
+const TOPIC_ALIAS = { fever: 'Fever', bukhar: 'Fever', jwar: 'Fever', 'stomach pain': 'Stomach pain', 'pet dard': 'Stomach pain', 'pet mein dard': 'Stomach pain', stomach: 'Stomach pain', pet: 'Stomach pain' };
+const ASK_RE = /^(.+?)\s+(?:mein|me|main|ke liye|ke saath|ke sath)\s+(.+?)\s+(?:bhi\s+)?(?:poochho|puchho|pucho|poochiye|puchiye|poochna|puchna|pooch|puch|ask)\s*$/;
+const ASK_EN = /^(?:please\s+)?ask\s+(?:about\s+)?(.+?)\s+(?:in|for|under)\s+(.+?)\s*$/;
+export function parseDoctorQuestion(utterance) {
+  const t = cleanBase(utterance).replace(/[,.;!?।|:]/g, ' ').trim().replace(/\s+/g, ' ');
+  let m = t.match(ASK_RE), topicRaw, subject;
+  if (m) { topicRaw = m[1]; subject = m[2]; }
+  else if ((m = t.match(ASK_EN))) { subject = m[1]; topicRaw = m[2]; }
+  else return null;
+  const topic = TOPIC_ALIAS[topicRaw] || topicRaw.replace(/\b\w/g, c => c.toUpperCase());
+  const s = subject.replace(/^(kya|any)\s+/, '');
+  const text = 'Any ' + s + '?';
+  return { topic, subject: s, text, raw: utterance };
+}
+export function addQuestionToBank(bank, p) {
+  const n = bank.filter(q => /^d\d+$/.test(q.id)).length + 1;
+  const item = { id: 'd' + n, topic: p.topic, source: 'doctor', status: 'pending', text: p.text };
+  let at = -1; bank.forEach((q, i) => { if (q.topic === p.topic) at = i; });
+  const out = bank.slice(); out.splice(at < 0 ? out.length : at + 1, 0, item); return out;
+}
+export function confirmQuestion(bank, id) { return bank.map(q => q.id === id ? { ...q, status: 'approved' } : q); }
+export function approveProposed(bank, id) { return bank.map(q => q.id === id && q.status === 'proposed' ? { ...q, status: 'approved' } : q); }
+export function rejectProposed(bank, id) { return bank.filter(q => !(q.id === id && (q.status === 'proposed' || q.status === 'pending'))); }
+
+// =====================================================================
+// VIEWS: doctor queue + summary, nurse alerts
+// =====================================================================
+export function buildDoctorQueue(patients) {
+  return (patients || []).filter(p => p.submitted).slice().sort((a, b) => a.token - b.token)
+    .map(p => ({ id: p.id, token: p.token, flagged: !!(p.flags && p.flags.length), seen: !!p.seen }));
+}
+function transcriptText(p) { return (p.transcript || []).map(t => (t && t.text != null ? t.text : t)).join('\n'); }
+export function buildSummary(patient, bank) {
+  const tx = transcriptText(patient), answers = patient.answers || {}, plan = patient.plan || [];
+  const planIds = new Set(plan.map(p => p.id)), inc = patient.incorrect || {};
+  const mk = (key, question, a, extra) => {
+    const status = a ? a.status : 'not_asked';
+    const quote = a && a.quote ? a.quote : '';
+    const quoteOk = quote ? verifyQuote(quote, tx) : null;
+    const medCheck = quote ? medicineNeedsCheck(quote).length > 0 : false;
+    const needsCheck = (quote && !quoteOk) || medCheck || false;
+    return { key, question, status, answer: quote, quote, quoteOk, needsCheck, badge: needsCheck ? 'Needs check' : '', incorrect: !!inc[key], ...extra };
+  };
+  const lines = [];
+  (bank || []).forEach(q => {
+    if (answers[q.id] || planIds.has(q.id)) lines.push(mk(q.id, baseText(q), answers[q.id], { source: 'bank', aiTag: '' }));
+  });
+  plan.filter(p => p.tag === 'AI-suggested' || p.source === 'ai').forEach(p => lines.push(mk(p.id, typeof p.text === 'string' ? p.text : baseText(p), answers[p.id], { source: 'ai', aiTag: 'not from your list' })));
+  return { token: patient.token, complaints: (patient.complaints || []).slice(), lines };
+}
+export function markLineIncorrect(patient, key) {
+  const inc = { ...(patient.incorrect || {}) };
+  if (inc[key]) delete inc[key]; else inc[key] = true;
+  return { ...patient, incorrect: inc };
+}
+export function consistencyNote(patient, flag) {
+  let affirm = 0, denied = 0, unsure = 0;
+  (patient.transcript || []).forEach(t => {
+    detectRedFlags(t && t.text != null ? t.text : t).hits.filter(h => h.phraseId === flag.phraseId).forEach(h => {
+      if (h.unsure) unsure++; else if (h.negated) denied++; else affirm++;
+    });
+  });
+  if (denied && (affirm || unsure)) return 'Another statement denies this symptom - please check with the patient.';
+  if (unsure && !affirm) return 'Patient was unsure - treat as possible.';
+  if (affirm >= 2) return 'Repeated in ' + affirm + ' statements.';
+  return 'Mentioned once; no other statement about it.';
+}
+export function buildNurseAlerts(patients, log) {
+  const handled = new Set((log || []).map(l => l.patientId));
+  return (patients || []).filter(p => p.flags && p.flags.length && !handled.has(p.id)).slice().sort((a, b) => a.token - b.token)
+    .map(p => ({ patientId: p.id, token: p.token, quote: p.flags[0].quote, quotes: p.flags.map(f => f.quote), label: p.flags[0].label,
+      consistencyNote: consistencyNote(p, p.flags[0]), actions: NURSE_ACTIONS.slice() }));
+}
+export function recordNurseAction(log, entry) {
+  if (NURSE_ACTIONS.indexOf(entry.action) < 0) throw new Error('unknown nurse action: ' + entry.action);
+  return (log || []).concat([{ ...entry, at: entry.at != null ? entry.at : Date.now() }]);
+}
+
+// =====================================================================
+// SPEECH / ANSWER INTERPRETATION + ERROR HANDLING DECISIONS
+// =====================================================================
+export function classifyTranscript(r) {
+  const text = String((r && r.text) || '').trim();
+  if (!text) return 'silence';
+  if (r.multipleSpeakers) return 'noise';
+  if (!/[\p{L}\p{N}]/u.test(text)) return 'noise';
+  if (r.confidence != null && r.confidence < ERROR_POLICY.minConfidence) return 'low_confidence';
+  return 'ok';
+}
+export function nextAfterFailedTry(failCount) {
+  return failCount >= ERROR_POLICY.maxFailedTries ? { action: 'show_textbox' } : { action: 'retry', promptKey: 'retry' };
+}
+export function handleNoAnswer(count) { return count < ERROR_POLICY.noAnswerReasks ? { action: 'reask' } : { action: 'mark_not_asked' }; }
+export function chooseSttEngine(o) {
+  if (o.wisprConfigured && (o.wisprFailures || 0) < ERROR_POLICY.wisprMaxFailures) return 'wispr';
+  if (o.webSpeechAvailable && (o.webSpeechFailures || 0) < ERROR_POLICY.maxFailedTries) return 'webspeech';
+  return 'typing';
+}
+export function shouldRetry(kind, attempts) {
+  const max = kind === 'wispr' ? ERROR_POLICY.wisprRetries : kind === 'llm' ? ERROR_POLICY.llmRetries : 0;
+  return attempts < max;
+}
+export function timeoutFor(kind) { return kind === 'wispr' ? ERROR_POLICY.wisprTimeoutMs : kind === 'llm' ? ERROR_POLICY.llmTimeoutMs : ERROR_POLICY.silenceTimeoutMs; }
+
+export function detectLanguage(text) {
+  const s = String(text || '');
+  for (const sl of SCRIPT_LANG) if (sl.re.test(s)) return { lang: sl.lang, confidence: 1, score: 3 };
+  const t = words(s), score = {};
+  let total = 0;
+  Object.keys(LANG_MARKERS).forEach(l => { score[l] = t.filter(w => LANG_MARKERS[l].indexOf(w) >= 0).length; total += score[l]; });
+  let best = null; Object.keys(score).forEach(l => { if (score[l] > 0 && (!best || score[l] > score[best])) best = l; });
+  if (!best) return { lang: null, confidence: 0, score: 0 };
+  return { lang: best, confidence: score[best] / total, score: score[best] };
+}
+function langObj(code) { return LANGS.find(l => l.code === code); }
+export function languageMismatchPrompt(chosen, detected) {
+  const d = langObj(detected), L = (chosen === 'hi' || chosen === 'en') ? d.name : d.native;
+  return fmt(frame(chosen).mismatch, { L });
+}
+export function isLanguageMismatch(chosen, text) {
+  const d = detectLanguage(text);
+  if (!d.lang || d.lang === chosen || d.lang === 'en') return null;
+  return d.confidence >= 0.8 && d.score >= 2 || (d.confidence === 1 && d.score >= 3) ? d.lang : null;
+}
+export function parseLanguageChoice(text) {
+  const t = String(text || '').toLowerCase();
+  const l = LANGS.find(x => x.aliases.some(a => t.indexOf(a.toLowerCase()) >= 0));
+  return l ? l.code : null;
+}
+export function interpretAnswer(text) {
+  const t = words(text);
+  if (hasPhrase(text, NOT_UNDERSTOOD)) return { kind: 'not_understood' };
+  if (hasPhrase(text, DIAGNOSIS_REQUESTS)) return { kind: 'diagnosis_request' };
+  if (hasPhrase(text, DONT_KNOW)) return { kind: 'dont_know' };
+  if (t.length <= 2 && t.length > 0 && NO_WORDS.indexOf(t[0]) >= 0) return { kind: 'denied' };
+  return { kind: 'said' };
+}
+export function interpretReadbackReply(text) {
+  const t = words(text);
+  if (!t.length) return { kind: 'unclear' };
+  if (t.every(w => YES_WORDS.indexOf(w) >= 0) || (YES_WORDS.indexOf(t[0]) >= 0 && t.length <= 3)) return { kind: 'confirm' };
+  if (NO_WORDS.indexOf(t[0]) >= 0) {
+    const rest = String(text).replace(/^\s*[\p{L}\p{M}]+[\s,.;:!\-।]*/u, '').trim();
+    return rest ? { kind: 'correct', replacement: rest } : { kind: 'unclear' };
+  }
+  return { kind: 'unclear' };
+}
+export function buildReadback(entries, lang, who) {
+  const F = frame(lang);
+  if (!entries.length) return '';
+  return (who === 'family' ? F.readbackFamily : F.readbackSelf) + ' ' + entries.map(e => e.quote).join(', ') + '. ' + F.readbackAsk;
+}
+
+// =====================================================================
+// PATIENT FLOW (pure reducer). Effects are executed by the UI.
+// =====================================================================
+const DURATION_WORDS = ['din', 'dino', 'hafte', 'hafta', 'mahine', 'mahina', 'ghante', 'ghanta', 'saal', 'day', 'days', 'week', 'weeks', 'month', 'months', 'hour', 'hours', 'year', 'दिन', 'आठवडे', 'महिने', 'दिवस'];
+const STOP = ['se', 'ko', 'ka', 'ki', 'ke', 'hai', 'ho', 'the', 'a', 'is', 'and'];
+const FAMILY_WORDS = ['parivaar', 'parivar', 'family', 'papa', 'mummy', 'maa', 'pitaji', 'beta', 'bhai', 'behen', 'dadi', 'dada', 'पापा', 'परिवार', 'कुटुंब', 'కుటుంబ', 'পরিবার'];
+const SELF_WORDS = ['patient', 'main', 'mai', 'mein', 'khud', 'myself', 'self', 'me', 'मैं', 'मी', 'నేను', 'ఆমি', 'আমি'];
+
+export function initPatientState(o) {
+  return { id: o.id, token: null, step: 'language', lang: null, who: null, transcript: [], complaintText: [], complaints: [], answers: {}, plan: [], idx: 0,
+    failCount: 0, noAnswerCount: 0, textbox: false, flags: [], pending: null, langDismissed: false, savedForDoctor: [], submitted: false, incorrect: {}, readbackEntries: [] };
+}
+export function stepListens(st) { return ['language', 'who', 'complaint', 'questions', 'readback', 'submit'].indexOf(st.step) >= 0; }
+const say = (st, key, vars) => fmt((STR[st.lang || 'hi'] || STR.hi)[key], vars);
+const sp = (text, extra) => ({ type: 'speak', text, ...(extra || {}) });
+function complaintPrompt(st) { return say(st, st.who === 'family' ? 'complaintFamily' : 'complaintSelf'); }
+function askCurrent(st, fx, simpler) {
+  const q = st.plan[st.idx];
+  if (simpler) fx.push(sp(simplerQuestion(q, st.lang, st.who), { kind: 'question', qid: q.id, simpler: true }));
+  else fx.push(sp(questionText(q, st.lang, st.who), { kind: 'question', qid: q.id, tag: q.tag }));
+}
+function readbackEntries(st, bank) {
+  const e = [];
+  (bank || []).forEach(q => { const a = st.answers[q.id]; if (a && a.status === 'said' && a.quote) e.push({ key: q.id, quote: a.quote }); });
+  st.plan.filter(p => p.source === 'ai').forEach(p => { const a = st.answers[p.id]; if (a && a.status === 'said' && a.quote) e.push({ key: p.id, quote: a.quote }); });
+  if (!e.some(x => (st.answers[x.key] || {}).source === 'llm') && st.complaintText.length) e.unshift({ key: 'complaint', quote: st.complaintText[0] });
+  return e;
+}
+function toReadback(st, fx, ctx) {
+  st.readbackEntries = readbackEntries(st, ctx.bank);
+  if (!st.readbackEntries.length) { st.step = 'submit'; fx.push(sp(say(st, 'submitPrompt'), { kind: 'submit' })); return; }
+  st.step = 'readback';
+  fx.push(sp(buildReadback(st.readbackEntries, st.lang, st.who), { kind: 'readback' }));
+}
+function startQuestions(st, fx, ctx) {
+  st.idx = 0; st.noAnswerCount = 0;
+  if (!st.plan.length) { toReadback(st, fx, ctx); return; }
+  st.step = 'questions'; askCurrent(st, fx);
+}
+function nextQuestion(st, fx, ctx) {
+  st.idx++; st.noAnswerCount = 0;
+  if (st.idx >= st.plan.length) toReadback(st, fx, ctx); else askCurrent(st, fx);
+}
+function failTry(st, fx) {
+  st.failCount++;
+  const r = nextAfterFailedTry(st.failCount);
+  if (r.action === 'show_textbox') { st.textbox = true; fx.push({ type: 'show_textbox' }); }
+  fx.push(sp(say(st, 'retry'), { kind: 'retry' }));
+}
+function pickCorrectionTarget(entries, replacement) {
+  const rt = words(replacement).filter(w => STOP.indexOf(w) < 0), dur = rt.some(w => DURATION_WORDS.indexOf(w) >= 0);
+  let best = null, bs = -1;
+  entries.forEach(e => {
+    const et = words(e.quote);
+    let s = rt.filter(w => et.indexOf(w) >= 0).length;
+    if (dur && et.some(w => DURATION_WORDS.indexOf(w) >= 0)) s += 2;
+    if (s > bs) { bs = s; best = e; }
+  });
+  return best;
+}
+function handleContent(st, fx, text, ctx) {
+  const it = interpretAnswer(text);
+  if (st.step === 'language') {
+    const l = parseLanguageChoice(text);
+    if (l) { st.lang = l; st.token = st.token || ctx.nextToken; st.step = 'who'; fx.push(sp(say(st, 'whoPrompt'), { kind: 'who' })); }
+    else fx.push(sp(STR.hi.langPrompt, { kind: 'language' }));
+    return;
+  }
+  if (st.step === 'who') {
+    const t = words(text);
+    const who = t.some(w => FAMILY_WORDS.indexOf(w) >= 0) ? 'family' : t.some(w => SELF_WORDS.indexOf(w) >= 0) ? 'self' : null;
+    if (who) { st.who = who; st.step = 'complaint'; fx.push(sp(complaintPrompt(st), { kind: 'complaint' })); }
+    else fx.push(sp(say(st, 'whoPrompt'), { kind: 'who' }));
+    return;
+  }
+  if (st.step === 'complaint') {
+    if (it.kind === 'not_understood') { fx.push(sp(say(st, 'simplerLead') + ' ' + complaintPrompt(st), { kind: 'complaint', simpler: true })); return; }
+    if (it.kind === 'diagnosis_request') { st.savedForDoctor.push(text); fx.push(sp(say(st, 'deflect'), { kind: 'deflect' })); fx.push(sp(complaintPrompt(st), { kind: 'complaint' })); return; }
+    st.complaintText.push(text); st.step = 'thinking';
+    fx.push({ type: 'llm', request: buildLlmRequest({ patientId: st.id, transcript: st.transcript.map(t => t.text).join('\n'), bank: ctx.bank, lang: st.lang }) });
+    return;
+  }
+  if (st.step === 'questions') {
+    const q = st.plan[st.idx];
+    if (it.kind === 'not_understood') { askCurrent(st, fx, true); return; }
+    if (it.kind === 'diagnosis_request') { st.savedForDoctor.push(text); fx.push(sp(say(st, 'deflect'), { kind: 'deflect' })); askCurrent(st, fx); return; }
+    const status = it.kind === 'dont_know' ? 'dont_know' : it.kind === 'denied' ? 'denied' : 'said';
+    st.answers[q.id] = { status, text, quote: text, quoteOk: true, tag: q.tag, source: 'ask' };
+    nextQuestion(st, fx, ctx); return;
+  }
+  if (st.step === 'readback') {
+    const r = interpretReadbackReply(text);
+    if (r.kind === 'confirm') { st.step = 'submit'; fx.push(sp(say(st, 'submitPrompt'), { kind: 'submit' })); return; }
+    if (r.kind === 'correct') {
+      const target = pickCorrectionTarget(st.readbackEntries, r.replacement);
+      if (target) {
+        if (target.key === 'complaint') st.complaintText[0] = r.replacement;
+        else st.answers[target.key] = { ...(st.answers[target.key] || {}), status: 'said', text: r.replacement, quote: r.replacement, quoteOk: true, source: 'correction' };
+        st.readbackEntries = st.readbackEntries.map(e => e === target ? { key: e.key, quote: r.replacement } : e);
+      }
+    }
+    fx.push(sp(buildReadback(st.readbackEntries, st.lang, st.who), { kind: 'readback' }));
+    return;
+  }
+  if (st.step === 'submit') {
+    const t = words(text);
+    const no = t.some(w => NO_WORDS.indexOf(w) >= 0 || ['na', 'mat', 'dont', 'delete'].indexOf(w) >= 0);
+    const yes = t.some(w => YES_WORDS.indexOf(w) >= 0 || w === 'submit' || w === 'bhejo');
+    if (no) return finish(st, fx, 'DISCARD');
+    if (yes) return finish(st, fx, 'SUBMIT');
+    fx.push(sp(say(st, 'submitPrompt'), { kind: 'submit' }));
+  }
+}
+function finish(st, fx, kind) {
+  if (kind === 'SUBMIT') { st.submitted = true; st.step = 'done'; fx.push(sp(say(st, 'token', { n: st.token }), { kind: 'token' })); fx.push({ type: 'save' }); return; }
+  const lang = st.lang;
+  Object.assign(st, initPatientState({ id: st.id }), { step: 'discarded', lang });
+  fx.push({ type: 'delete_all' }); fx.push(sp(say(st, 'discarded'), { kind: 'discarded' }));
+}
+function applyPlan(st, plan, fx, ctx) { st.plan = plan; startQuestions(st, fx, ctx); }
+
+export function patientReduce(state, ev, ctx) {
+  ctx = ctx || {};
+  const st = { ...state, transcript: state.transcript.slice(), flags: state.flags.slice(), answers: { ...state.answers }, savedForDoctor: state.savedForDoctor.slice(),
+    complaintText: state.complaintText.slice(), plan: state.plan.slice(), incorrect: { ...state.incorrect } };
+  const fx = [];
+  switch (ev.type) {
+    case 'START': st.step = 'language'; fx.push(sp(STR.hi.langPrompt, { kind: 'language' })); break;
+    case 'LANG_CHOSEN': st.lang = ev.lang; st.token = st.token || ev.token || ctx.nextToken; st.step = 'who'; fx.push(sp(say(st, 'whoPrompt'), { kind: 'who' })); break;
+    case 'WHO_CHOSEN': st.who = ev.who; st.step = 'complaint'; fx.push(sp(complaintPrompt(st), { kind: 'complaint' })); break;
+    case 'BARGE_IN': fx.push({ type: 'stop_speaking' }); fx.push({ type: 'listen' }); break;
+    case 'STT_FAILED': fx.push({ type: 'switch_engine', from: ev.engine }); break;
+    case 'TIMEOUT': {
+      if (st.step === 'questions') {
+        const r = handleNoAnswer(st.noAnswerCount);
+        if (r.action === 'reask') { st.noAnswerCount++; askCurrent(st, fx); }
+        else { const q = st.plan[st.idx]; st.answers[q.id] = { status: 'not_asked', tag: q.tag }; nextQuestion(st, fx, ctx); }
+      } else if (['language', 'who', 'complaint', 'readback', 'submit'].indexOf(st.step) >= 0) failTry(st, fx);
+      break;
+    }
+    case 'UTTERANCE': case 'TEXT_ENTERED': {
+      const text = String(ev.text || '').trim();
+      // 1. Red flags: every utterance, before anything else (and before any LLM call).
+      if (text) {
+        detectRedFlags(text, ctx.phrases || RED_FLAG_SEEDS).hits.filter(h => h.flag).forEach(h => {
+          if (!st.flags.some(f => f.phraseId === h.phraseId && f.quote === text))
+            st.flags.push({ phraseId: h.phraseId, label: h.label, term: h.term, quote: text, unsure: h.unsure, at: st.step });
+        });
+      }
+      const quality = ev.type === 'TEXT_ENTERED' ? (text ? 'ok' : 'silence') : classifyTranscript({ text, confidence: ev.confidence, multipleSpeakers: ev.multipleSpeakers });
+      if (quality !== 'ok') { if (st.step !== 'thinking' && st.step !== 'done') failTry(st, fx); break; }
+      st.failCount = 0; st.transcript.push({ text, at: ev.at || 0, engine: ev.engine || '' });
+      if (st.step === 'thinking' || st.step === 'done' || st.step === 'discarded') break;
+      if (st.pending && st.pending.type === 'lang') {
+        const it = interpretAnswer(text), yes = words(text).some(w => YES_WORDS.indexOf(w) >= 0) && it.kind !== 'denied';
+        const stored = st.pending.utterance;
+        if (yes) st.lang = st.pending.lang; else st.langDismissed = true;
+        st.pending = null;
+        handleContent(st, fx, stored, ctx); break;
+      }
+      if ((st.step === 'complaint' || st.step === 'questions') && !st.langDismissed) {
+        const mm = isLanguageMismatch(st.lang, text);
+        if (mm) { st.pending = { type: 'lang', lang: mm, utterance: text }; fx.push(sp(languageMismatchPrompt(st.lang, mm), { kind: 'mismatch' })); break; }
+      }
+      handleContent(st, fx, text, ctx);
+      break;
+    }
+    case 'LLM_RESULT': {
+      if (st.step !== 'thinking') break;
+      const g = guardLlmOutput(ev.raw, { bank: ctx.bank, transcript: st.transcript.map(t => t.text).join('\n') });
+      if (!g.ok) { applyPlan(st, fallbackPlan(ctx.bank, []), fx, ctx); break; }
+      st.complaints = g.complaints;
+      g.answered.forEach(a => { st.answers[a.bankId] = { status: a.status, text: a.quote, quote: a.quote, quoteOk: a.quoteOk, source: 'llm' }; });
+      applyPlan(st, buildQuestionPlan(ctx.bank, g), fx, ctx); // note: g carries no flags; code flags stay as they are
+      break;
+    }
+    case 'LLM_FAILED': if (st.step === 'thinking') applyPlan(st, fallbackPlan(ctx.bank, []), fx, ctx); break;
+    case 'SUBMIT': finish(st, fx, 'SUBMIT'); break;
+    case 'DISCARD': finish(st, fx, 'DISCARD'); break;
+    default: break;
+  }
+  return { state: st, effects: fx };
+}

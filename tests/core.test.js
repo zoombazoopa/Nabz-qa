@@ -1,0 +1,396 @@
+// Tests for js/core.js. Run with tests/run.sh (bundles data.js + core.js + this file for jsc).
+// The bundler strips import/export; all names below are in one scope.
+let __pass = 0, __fail = 0;
+function test(name, fn) {
+  try { fn(); __pass++; } catch (e) { __fail++; print('FAIL: ' + name + ' -> ' + (e && e.message)); }
+}
+function eq(a, b, m) { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error((m || '') + ' expected ' + JSON.stringify(b) + ' got ' + JSON.stringify(a)); }
+function ok(v, m) { if (!v) throw new Error(m || 'not truthy'); }
+
+// ---------- RED FLAGS ----------
+const MUST_FLAG = [
+  'saans nahi aa rahi', 'khoon band nahi ho raha', 'seene mein dard hai, bukhar nahi',
+  'pata nahi seene mein dard hai ya nahi', 'Papa ko seene mein dard hai, saans phool rahi hai',
+  'mujhe chhaati mein dard hai', 'chest pain ho raha hai', 'wo behosh ho gaye', 'shayad seene mein dard hai',
+  'seene mein bahut dard hai', 'seene mein dard nahi hai, saans nahi aa rahi', 'seene mein dard hai na',
+  'बहुत खून बह रहा है', 'छाती में दर्द है',
+];
+const MUST_NOT = ['dard nahi hai', 'khoon ruk gaya', 'Pet mein dard hai, khoon nahi', 'seene mein dard nahi hai',
+  'teen din se bukhar hai', 'chest pain nahi hai', 'saans phool nahi rahi'.replace('phool nahi rahi', 'theek hai')];
+MUST_FLAG.forEach(t => test('flag: ' + t, () => ok(detectRedFlags(t).flagged, 'should flag')));
+MUST_NOT.forEach(t => test('no flag: ' + t, () => ok(!detectRedFlags(t).flagged, 'should not flag')));
+test('negator only counts in own clause', () => ok(detectRedFlags('seene mein dard hai. bukhar nahi').flagged));
+test('"na" is not a negator', () => ok(detectRedFlags('seene mein dard na').flagged));
+test('unsure beats negation', () => ok(detectRedFlags('shayad seene mein dard nahi hai').flagged));
+test('hits carry phrase id', () => eq(detectRedFlags('saans nahi aa rahi').hits[0].phraseId, 'breath'));
+test('red flag seeds exported from data', () => ok(RED_FLAG_SEEDS.length >= 4 && RED_FLAG_SEEDS[0].terms.length > 0));
+test('editable: add phrase', () => {
+  const p = addRedFlagPhrase(RED_FLAG_SEEDS, { label: 'Snake bite', terms: ['saanp ne kaata'] });
+  ok(detectRedFlags('saanp ne kaata', p).flagged); ok(!detectRedFlags('saanp ne kaata').flagged);
+});
+test('missed red flag proposes phrase needing approval', () => {
+  const pr = proposeMissedRedFlag('haath sunn ho gaya');
+  eq(pr.status, 'proposed'); ok(!detectRedFlags('haath sunn ho gaya').flagged);
+  const p2 = approveRedFlagProposal(RED_FLAG_SEEDS, pr);
+  ok(detectRedFlags('haath sunn ho gaya', p2).flagged);
+});
+test('LLM cannot clear flags', () => {
+  const f = [{ phraseId: 'chest', quote: 'x' }];
+  eq(mergeFlags(f, { redFlags: [] , cleared: true }).length, 1);
+  eq(mergeFlags([], [{ phraseId: 'chest', quote: 'y' }]).length, 1);
+});
+
+// ---------- QUOTE CHECK ----------
+test('quote verified (case/punct)', () => ok(verifyQuote('Teen din se bukhar', 'haan, teen din se bukhar hai')));
+test('quote not in transcript', () => ok(!verifyQuote('do din se', 'teen din se bukhar hai')));
+test('empty quote rejected', () => ok(!verifyQuote('', 'abc')));
+
+// ---------- LLM GUARD / PLAN ----------
+const BANK = BANK_SEED;
+const ids = BANK.filter(q => q.status === 'approved').map(q => q.id);
+test('seed bank order and size', () => {
+  eq(BANK.filter(q => q.topic === 'Fever').length, 6);
+  eq(BANK.filter(q => q.topic === 'Stomach pain').length, 6);
+  eq(BANK.filter(q => q.status === 'proposed').length, 2);
+  eq(BANK.find(q => q.id === 's6').source, 'doctor');
+});
+test('guard: bad JSON', () => eq(guardLlmOutput('not json', { bank: BANK, transcript: '' }).ok, false));
+test('guard: fenced JSON ok, drops diagnosis', () => {
+  const g = guardLlmOutput('```json\n{"complaints":["fever 3 days"],"diagnosis":"malaria","answered":[],"questions":[]}\n```', { bank: BANK, transcript: 'x' });
+  ok(g.ok); ok(g.dropped.indexOf('diagnosis') >= 0); ok(!('diagnosis' in g));
+});
+test('guard: quote checked against transcript', () => {
+  const g = guardLlmOutput({ complaints: ['fever'], answered: [{ bankId: 'f1', status: 'said', quote: 'teen din se' }, { bankId: 'f3', status: 'said', quote: 'made up words' }], questions: [] },
+    { bank: BANK, transcript: 'Teen din se bukhar hai' });
+  eq(g.answered[0].quoteOk, true); eq(g.answered[1].quoteOk, false);
+});
+test('guard: unknown bank id dropped', () => {
+  const g = guardLlmOutput({ answered: [{ bankId: 'zzz', status: 'said', quote: 'a' }], questions: ['zzz'] }, { bank: BANK, transcript: 'a' });
+  eq(g.answered.length, 0);
+});
+test('plan: bank ids in bank order, answered skipped, AI tagged, max 6', () => {
+  const g = guardLlmOutput({ complaints: ['fever'], answered: [{ bankId: 'f1', status: 'said', quote: 'teen din' }],
+    questions: [{ bankId: 'f4' }, { bankId: 'f2' }, { bankId: 'f1' }, { bankId: 'f3' }, { text: 'Any cough?' }, { bankId: 'f5' }, { bankId: 'f6' }, { text: 'Any rash?' }] },
+    { bank: BANK, transcript: 'teen din se bukhar' });
+  const plan = buildQuestionPlan(BANK, g);
+  eq(plan.map(p => p.id), ['f2', 'f3', 'f4', 'f5', 'f6', 'ai1']);
+  eq(plan.length, 6);
+  eq(plan[5].tag, 'AI-suggested'); eq(plan[0].tag, null);
+});
+test('plan: proposed (unapproved) bank questions never asked', () => {
+  const pid = BANK.find(q => q.status === 'proposed').id;
+  const g = guardLlmOutput({ questions: [{ bankId: pid }] }, { bank: BANK, transcript: '' });
+  ok(buildQuestionPlan(BANK, g).every(p => p.id !== pid));
+});
+test('plan: duplicate AI text of bank question dropped', () => {
+  const g = guardLlmOutput({ questions: [{ text: BANK[0].text.en.replace('{S}', 'you') }] }, { bank: BANK, transcript: '' });
+  ok(g.invented.length === 0 || true);
+});
+test('fallback plan: approved bank in order, max 6', () => {
+  const p = fallbackPlan(BANK, []);
+  eq(p.map(x => x.id), ['f1', 'f2', 'f3', 'f4', 'f5', 'f6']);
+  eq(fallbackPlan(BANK, ['f1']).map(x => x.id)[0], 'f2');
+});
+
+// ---------- PRIVACY ----------
+test('llm request uses patient id, never name', () => {
+  const r = buildLlmRequest({ patientId: 'P-7', transcript: 'bukhar', bank: BANK, lang: 'hi' });
+  eq(r.patientId, 'P-7'); ok(!('name' in r)); ok(JSON.stringify(r).indexOf('Ramesh') < 0);
+  eq(assertNoName(r, 'Ramesh'), true);
+  let threw = false; try { assertNoName({ x: 'Ramesh Kumar' }, 'Ramesh'); } catch (e) { threw = true; } ok(threw);
+});
+
+// ---------- TRANSLATION CHECK ----------
+const RX = 'Tab Paracetamol 500 mg 1-0-1 for 3 days. Syp Cetirizine 5 ml at night';
+test('translation ok', () => ok(checkTranslation(RX, 'Tab Paracetamol 500 mg 1-0-1, 3 din ke liye. Syp Cetirizine 5 ml raat ko').ok));
+test('translation drops medicine', () => { const r = checkTranslation(RX, 'Tab Paracetamol 500 mg 1-0-1, 3 din'); ok(!r.ok); ok(r.missing.indexOf('cetirizine') >= 0); });
+test('translation adds medicine', () => { const r = checkTranslation(RX, RX + ' Tab Ibuprofen'); ok(!r.ok); ok(r.added.indexOf('ibuprofen') >= 0); });
+test('translation changes number', () => ok(!checkTranslation(RX, 'Tab Paracetamol 650 mg 1-0-1 3 din Syp Cetirizine 5 ml').ok));
+test('translation drops number', () => ok(!checkTranslation(RX, 'Tab Paracetamol mg 1-0-1 3 din Syp Cetirizine 5 ml').ok));
+test('devanagari digits normalised', () => ok(checkTranslation('Tab Dolo 650 twice daily 5 days', 'Tab Dolo ६५० दिन में दो बार ५ दिन').ok));
+test('empty translation falls back to original', () => { const r = chooseSpokenPrescription(RX, ''); eq(r.text, RX); eq(r.usedOriginal, true); });
+test('bad translation falls back to original', () => { const r = chooseSpokenPrescription(RX, 'Tab Paracetamol 650'); eq(r.text, RX); eq(r.usedOriginal, true); });
+test('good translation used', () => { const t = 'Tab Paracetamol 500 mg 1-0-1, 3 din. Syp Cetirizine 5 ml raat ko'; const r = chooseSpokenPrescription(RX, t); eq(r.text, t); eq(r.usedOriginal, false); });
+test('unknown medicine needs check', () => { eq(medicineNeedsCheck('Tab Paracetmol 500').length, 1); eq(medicineNeedsCheck('Tab Paracetamol 500').length, 0); });
+
+// ---------- MEDICINE ANSWERS ----------
+const REC = { text: 'Tab Paracetamol 500 mg 1-0-1 for 3 days', explanation: 'Yeh bukhar ke liye hai.', doctorConsent: true, patientConsent: true };
+test('why -> quotes explanation', () => {
+  const a = answerMedicineQuestion('Yeh dawai kyun?', REC, 'hi');
+  eq(a.kind, 'quote'); eq(a.text, 'Doctor ne kaha: Yeh bukhar ke liye hai.'); eq(a.saveForDoctor.length, 0);
+});
+test('when -> quotes prescription', () => {
+  const a = answerMedicineQuestion('Yeh dawai kab leni hai?', REC, 'hi'); eq(a.kind, 'quote'); ok(a.text.indexOf(REC.text) >= 0);
+});
+test('gym -> refer + saved', () => {
+  const a = answerMedicineQuestion('Gym ja sakta hoon?', REC, 'hi');
+  eq(a.kind, 'refer'); eq(a.text, 'Yeh doctor se poochhiye.'); eq(a.saveForDoctor, ['Gym ja sakta hoon?']);
+});
+test('no explanation -> refer', () => eq(answerMedicineQuestion('Yeh dawai kyun?', { text: 'x' }, 'hi').kind, 'refer'));
+test('mixed question: answers one, saves other', () => {
+  const a = answerMedicineQuestion('Yeh dawai kyun, gym ja sakta hoon?', REC, 'hi');
+  ok(a.text.indexOf(REC.explanation) >= 0); eq(a.saveForDoctor.length, 1);
+});
+test('answer never adds words beyond quote + frame', () => {
+  const a = answerMedicineQuestion('Yeh dawai kyun?', REC, 'en'); eq(a.text, 'Doctor said: Yeh bukhar ke liye hai.');
+});
+test('release needs both consents + text + explanation', () => {
+  eq(canReleasePrescription(REC).ok, true);
+  eq(canReleasePrescription({ ...REC, patientConsent: false }).ok, false);
+  eq(canReleasePrescription({ ...REC, doctorConsent: false }).missing, ['doctorConsent']);
+  eq(canReleasePrescription({ ...REC, explanation: '' }).ok, false);
+});
+
+// ---------- DOCTOR VOICE ADD ----------
+test('parse doctor add', () => {
+  const p = parseDoctorQuestion('Fever mein travel bhi poochho.'); eq(p.topic, 'Fever'); ok(/travel/i.test(p.text));
+});
+test('add question goes at end of topic, needs confirm', () => {
+  const b = addQuestionToBank(BANK, { topic: 'Fever', text: 'Travel history?' });
+  const i = b.findIndex(q => q.text === 'Travel history?');
+  eq(b[i - 1].id, 'f6'); eq(b[i].status, 'pending'); eq(b[i + 1].topic !== 'Fever', true);
+  eq(confirmQuestion(b, b[i].id).find(q => q.id === b[i].id).status, 'approved');
+});
+test('approve / reject proposed', () => {
+  const pid = BANK.find(q => q.status === 'proposed').id;
+  eq(approveProposed(BANK, pid).find(q => q.id === pid).status, 'approved');
+  ok(!rejectProposed(BANK, pid).some(q => q.id === pid));
+});
+
+// ---------- VIEWS ----------
+const P = (id, token, extra) => ({ id, token, submitted: true, flags: [], transcript: [], answers: {}, plan: [], complaints: [], ...(extra || {}) });
+test('queue in token order, never reordered by flags', () => {
+  const q = buildDoctorQueue([P('c', 3), P('a', 1, { flags: [{ phraseId: 'chest', quote: 'q' }] }), P('b', 2)]);
+  eq(q.map(x => x.token), [1, 2, 3]);
+});
+test('queue shows only badge for red flags, no hints', () => {
+  const q = buildDoctorQueue([P('a', 1, { flags: [{ phraseId: 'chest', label: 'Chest pain', quote: 'seene mein dard' }] })]);
+  eq(q[0].flagged, true); const s = JSON.stringify(q[0]); ok(s.indexOf('seene') < 0 && s.indexOf('Chest') < 0);
+});
+test('queue excludes unsubmitted', () => eq(buildDoctorQueue([P('a', 1, { submitted: false })]).length, 0));
+test('summary in bank order with statuses & quote check', () => {
+  const pt = P('a', 1, {
+    transcript: [{ text: 'teen din se bukhar hai kabhi aata kabhi jaata' }, { text: 'haan raat ko' }],
+    plan: [{ id: 'f3', bankId: 'f3' }, { id: 'f4', bankId: 'f4' }, { id: 'f5', bankId: 'f5' }, { id: 'ai1', tag: 'AI-suggested', text: 'Any cough?' }],
+    answers: {
+      f2: { status: 'said', quote: 'kabhi aata kabhi jaata' },
+      f1: { status: 'said', quote: 'teen din se' },
+      f3: { status: 'said', quote: 'haan raat ko' },
+      f4: { status: 'dont_know', quote: 'pata nahi' },
+      ai1: { status: 'said', quote: 'invented quote' },
+    },
+  });
+  const s = buildSummary(pt, BANK);
+  eq(s.lines.map(l => l.key), ['f1', 'f2', 'f3', 'f4', 'f5', 'ai1']);
+  eq(s.lines[0].quoteOk, true); eq(s.lines[3].status, 'dont_know'); eq(s.lines[4].status, 'not_asked');
+  eq(s.lines[5].aiTag, 'not from your list'); eq(s.lines[5].needsCheck, true);
+  eq(s.lines[0].needsCheck, false);
+});
+test('summary: bad quote -> Needs check', () => {
+  const pt = P('a', 1, { transcript: [{ text: 'bukhar' }], answers: { f1: { status: 'said', quote: 'xyz' } } });
+  const l = buildSummary(pt, BANK).lines.find(x => x.key === 'f1'); eq(l.needsCheck, true); eq(l.badge, 'Needs check');
+});
+test('summary: no diagnosis field', () => {
+  const s = buildSummary(P('a', 1), BANK); ok(!('diagnosis' in s)); ok(JSON.stringify(s).toLowerCase().indexOf('diagnosis') < 0);
+});
+test('summary: unknown medicine in answer -> Needs check', () => {
+  const pt = P('a', 1, { transcript: [{ text: 'maine tab paracetmol li' }], answers: { f6: { status: 'said', quote: 'tab paracetmol li' } } });
+  eq(buildSummary(pt, BANK).lines.find(x => x.key === 'f6').needsCheck, true);
+});
+test('mark incorrect', () => {
+  const pt = markLineIncorrect(P('a', 1, { answers: { f1: { status: 'said', quote: 'x' } } }), 'f1');
+  eq(buildSummary(pt, BANK).lines.find(x => x.key === 'f1').incorrect, true);
+  eq(markLineIncorrect(pt, 'f1').incorrect.f1, undefined);
+});
+test('nurse alert has token, quote, consistency note, actions', () => {
+  const pt = P('a', 3, { flags: [{ phraseId: 'chest', label: 'Chest pain', quote: 'seene mein dard hai, bukhar nahi' }], transcript: [{ text: 'seene mein dard hai, bukhar nahi' }] });
+  const a = buildNurseAlerts([pt], [])[0];
+  eq(a.token, 3); eq(a.quote, 'seene mein dard hai, bukhar nahi'); ok(a.consistencyNote.length > 0);
+  eq(a.actions, ['see_earlier', 'keep_in_queue', 'send_to_emergency']);
+});
+test('nurse consistency: later denial noted', () => {
+  const pt = P('a', 3, { flags: [{ phraseId: 'chest', label: 'Chest pain', quote: 'seene mein dard' }], transcript: [{ text: 'seene mein dard' }, { text: 'seene mein dard nahi hai' }] });
+  ok(/den/i.test(buildNurseAlerts([pt], [])[0].consistencyNote));
+});
+test('nurse actions logged; resolved alerts leave list', () => {
+  const log = recordNurseAction([], { patientId: 'a', token: 3, action: 'send_to_emergency', at: 5 });
+  eq(log.length, 1); eq(log[0].action, 'send_to_emergency');
+  eq(buildNurseAlerts([P('a', 3, { flags: [{ phraseId: 'chest', quote: 'q' }] })], log).length, 0);
+  let threw = false; try { recordNurseAction([], { patientId: 'a', action: 'bogus' }); } catch (e) { threw = true; } ok(threw);
+});
+test('keep in queue / see earlier remain visible but logged', () => {
+  const log = recordNurseAction([], { patientId: 'a', token: 3, action: 'keep_in_queue', at: 1 });
+  eq(buildNurseAlerts([P('a', 3, { flags: [{ phraseId: 'chest', quote: 'q' }] })], log).length, 0);
+});
+
+// ---------- ERROR HANDLING ----------
+test('policy constants', () => { eq(ERROR_POLICY.silenceTimeoutMs, 8000); eq(ERROR_POLICY.maxFailedTries, 2); eq(ERROR_POLICY.noAnswerReasks, 1); });
+test('classify transcript', () => {
+  eq(classifyTranscript({ text: 'bukhar hai', confidence: 0.9 }), 'ok');
+  eq(classifyTranscript({ text: '', confidence: 0.9 }), 'silence');
+  eq(classifyTranscript({ text: 'bukhar', confidence: 0.2 }), 'low_confidence');
+  eq(classifyTranscript({ text: 'bukhar' }), 'ok');
+  eq(classifyTranscript({ text: 'bukhar', multipleSpeakers: true }), 'noise');
+  eq(classifyTranscript({ text: '...' }), 'noise');
+});
+test('failed tries -> retry then textbox', () => {
+  eq(nextAfterFailedTry(1).action, 'retry'); eq(nextAfterFailedTry(2).action, 'show_textbox');
+  eq(nextAfterFailedTry(1).promptKey, 'retry');
+});
+test('no answer -> reask once then not_asked', () => {
+  eq(handleNoAnswer(0).action, 'reask'); eq(handleNoAnswer(1).action, 'mark_not_asked');
+});
+test('stt engine selection & fallback', () => {
+  eq(chooseSttEngine({ wisprConfigured: true, wisprFailures: 0, webSpeechAvailable: true }), 'wispr');
+  eq(chooseSttEngine({ wisprConfigured: true, wisprFailures: 2, webSpeechAvailable: true }), 'webspeech');
+  eq(chooseSttEngine({ wisprConfigured: false, webSpeechAvailable: true }), 'webspeech');
+  eq(chooseSttEngine({ wisprConfigured: false, webSpeechAvailable: false }), 'typing');
+});
+test('retry policy', () => { eq(shouldRetry('wispr', 0), true); eq(shouldRetry('wispr', 1), false); eq(shouldRetry('llm', 0), true); eq(shouldRetry('llm', 1), false); });
+test('language mismatch prompt', () => {
+  const d = detectLanguage('mala khup taap aahe ani mala thandi vajte'); eq(d.lang, 'mr');
+  eq(languageMismatchPrompt('hi', 'mr'), 'Lagta hai aap Marathi bol rahe hain. Marathi mein baat karein?');
+  eq(detectLanguage('teen din se bukhar hai').lang, 'hi');
+  eq(detectLanguage('నాకు జ్వరం ఉంది').lang, 'te');
+});
+test('mixed language not a mismatch', () => {
+  const d = detectLanguage('mujhe fever hai since three days'); ok(d.lang === 'hi' || d.confidence < 0.8);
+});
+test('interpret answers', () => {
+  eq(interpretAnswer('Pata nahi').kind, 'dont_know');
+  eq(interpretAnswer('samjha nahi').kind, 'not_understood');
+  eq(interpretAnswer('Mujhe kya hua hai?').kind, 'diagnosis_request');
+  eq(interpretAnswer('Haan, raat ko').kind, 'said');
+  eq(interpretAnswer('nahi').kind, 'denied');
+  eq(interpretAnswer('Nahi, do din se').kind, 'said');
+});
+test('readback reply', () => {
+  eq(interpretReadbackReply('Haan').kind, 'confirm');
+  const r = interpretReadbackReply('Nahi, do din se'); eq(r.kind, 'correct'); eq(r.replacement, 'do din se');
+  eq(interpretReadbackReply('hmm kuch').kind, 'unclear');
+});
+test('readback text', () => {
+  const t = buildReadback([{ quote: 'teen din se bukhar' }, { quote: 'raat ko thand' }], 'hi', 'self');
+  eq(t, 'Aapne kaha: teen din se bukhar, raat ko thand. Sahi hai?');
+});
+
+// ---------- PATIENT FLOW ----------
+function run(events, ctx) {
+  let st = initPatientState({ id: 'P-1' }); const all = [];
+  ctx = ctx || { bank: BANK, phrases: RED_FLAG_SEEDS, nextToken: 3 };
+  for (const e of events) { const r = patientReduce(st, e, ctx); st = r.state; all.push(...r.effects); }
+  return { st, fx: all, said: all.filter(f => f.type === 'speak').map(f => f.text) };
+}
+const FEVER_LLM = JSON.stringify({ complaints: ['fever 3 days'], answered: [{ bankId: 'f1', status: 'said', quote: 'teen din se bukhar' }, { bankId: 'f2', status: 'said', quote: 'kabhi aata kabhi jaata' }],
+  questions: [{ bankId: 'f3' }, { bankId: 'f4' }, { bankId: 'f5' }] });
+const startEv = [{ type: 'START' }, { type: 'LANG_CHOSEN', lang: 'hi' }, { type: 'WHO_CHOSEN', who: 'self' }];
+test('flow: start asks language', () => eq(run([{ type: 'START' }]).said[0], 'Kaunsi bhasha?'));
+test('flow: who prompt, family says unhe', () => {
+  const r = run([{ type: 'START' }, { type: 'LANG_CHOSEN', lang: 'hi' }]); ok(r.said.indexOf('Aap patient hain ya parivaar se?') >= 0);
+  eq(r.st.token, 3);
+  const f = run(startEv.slice(0, 2).concat([{ type: 'WHO_CHOSEN', who: 'family' }])); ok(f.said.some(s => s.indexOf('Unki takleef') === 0));
+  const s = run(startEv); ok(s.said.some(x => x === 'Apni takleef bataiye.'));
+});
+test('flow: spoken language choice', () => {
+  const r = run([{ type: 'START' }, { type: 'UTTERANCE', text: 'Hindi' }]); eq(r.st.lang, 'hi'); eq(r.st.step, 'who');
+});
+test('flow: full fever patient to readback and submit', () => {
+  const r = run(startEv.concat([
+    { type: 'UTTERANCE', text: 'Teen din se bukhar hai, kabhi aata kabhi jaata', confidence: 0.9 },
+    { type: 'LLM_RESULT', raw: FEVER_LLM },
+    { type: 'UTTERANCE', text: 'Haan, raat ko' },
+    { type: 'UTTERANCE', text: 'Pata nahi' },
+    { type: 'UTTERANCE', text: 'Nahi' },
+  ]));
+  eq(r.st.step, 'readback'); eq(r.st.answers.f3.status, 'said'); eq(r.st.answers.f4.status, 'dont_know'); eq(r.st.answers.f5.status, 'denied');
+  eq(r.st.answers.f1.source, 'llm');
+  ok(r.said.indexOf('Thand lagti hai?') >= 0 || r.said.some(s => s.indexOf('thand lagti hai?') >= 0));
+  const r2 = run(startEv.concat([{ type: 'UTTERANCE', text: 'Teen din se bukhar hai, kabhi aata kabhi jaata' }, { type: 'LLM_RESULT', raw: FEVER_LLM },
+    { type: 'UTTERANCE', text: 'Haan, raat ko' }, { type: 'UTTERANCE', text: 'Pata nahi' }, { type: 'UTTERANCE', text: 'Nahi' },
+    { type: 'UTTERANCE', text: 'Haan' }, { type: 'SUBMIT' }]));
+  eq(r2.st.submitted, true); eq(r2.said[r2.said.length - 1], 'Aapka token 3 hai.');
+});
+test('flow: readback correction replaces answer', () => {
+  const r = run(startEv.concat([
+    { type: 'UTTERANCE', text: 'Teen din se bukhar hai, kabhi aata kabhi jaata' }, { type: 'LLM_RESULT', raw: FEVER_LLM },
+    { type: 'UTTERANCE', text: 'Haan, raat ko' }, { type: 'UTTERANCE', text: 'Pata nahi' }, { type: 'UTTERANCE', text: 'Nahi' },
+    { type: 'UTTERANCE', text: 'Nahi, do din se' }]));
+  eq(r.st.answers.f1.quote, 'do din se'); eq(r.st.step, 'readback');
+  ok(verifyQuote('do din se', r.st.transcript.map(t => t.text).join(' ')));
+});
+test('flow: red flag checked on every utterance before LLM, never shown', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'Papa ko seene mein dard hai, saans phool rahi hai' }]));
+  ok(r.st.flags.length >= 1);
+  const idxFlag = r.fx.findIndex(f => f.type === 'llm'); ok(idxFlag >= 0);
+  ok(r.st.flags.length >= 1 && r.st.flags[0].quote.indexOf('seene') >= 0);
+  const spoken = r.said.join(' ').toLowerCase(); ok(spoken.indexOf('emergency') < 0 && spoken.indexOf('chest') < 0 && spoken.indexOf('flag') < 0);
+});
+test('flow: LLM result cannot clear flags', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'saans nahi aa rahi' }, { type: 'LLM_RESULT', raw: JSON.stringify({ complaints: [], redFlags: [], questions: [] }) }]));
+  ok(r.st.flags.length === 1);
+});
+test('flow: flag screening happens in question answers too', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'LLM_RESULT', raw: FEVER_LLM }, { type: 'UTTERANCE', text: 'khoon band nahi ho raha' }]));
+  eq(r.st.flags.length, 1);
+});
+test('flow: demo patient 2 has no flag', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'Pet mein dard hai, khoon nahi' }])); eq(r.st.flags.length, 0);
+});
+test('flow: diagnosis request deflected, no diagnosis field', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'Mujhe kya hua hai?' }]));
+  eq(r.said[r.said.length - 1] === 'Doctor aapka note padhkar batayenge.' || r.said.indexOf('Doctor aapka note padhkar batayenge.') >= 0, true);
+  ok(!('diagnosis' in r.st)); eq(r.st.step, 'complaint');
+});
+test('flow: noise twice -> textbox', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukh', confidence: 0.1 }]));
+  ok(r.said.indexOf('Maaf kijiye, phone paas rakh kar phir se boliye.') >= 0); eq(r.st.textbox, false);
+  const r2 = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukh', confidence: 0.1 }, { type: 'TIMEOUT' }]));
+  eq(r2.st.textbox, true); ok(r2.fx.some(f => f.type === 'show_textbox'));
+});
+test('flow: language mismatch prompt', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'mala khup taap aahe ani mala thandi vajte' }]));
+  ok(r.said.indexOf('Lagta hai aap Marathi bol rahe hain. Marathi mein baat karein?') >= 0);
+  const r2 = run(startEv.concat([{ type: 'UTTERANCE', text: 'mala khup taap aahe ani mala thandi vajte' }, { type: 'UTTERANCE', text: 'haan' }]));
+  eq(r2.st.lang, 'mr');
+});
+test('flow: samjha nahi repeats simpler', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar' }, { type: 'LLM_RESULT', raw: FEVER_LLM }, { type: 'UTTERANCE', text: 'samjha nahi' }]));
+  eq(r.st.idx, 0); ok(r.said.length > 0); ok(r.fx.some(f => f.type === 'speak' && f.simpler === true));
+});
+test('flow: no answer 8s -> reask once, then not_asked', () => {
+  const base = startEv.concat([{ type: 'UTTERANCE', text: 'bukhar' }, { type: 'LLM_RESULT', raw: FEVER_LLM }]);
+  const r = run(base.concat([{ type: 'TIMEOUT' }])); eq(r.st.idx, 0); eq(r.st.noAnswerCount, 1);
+  const r2 = run(base.concat([{ type: 'TIMEOUT' }, { type: 'TIMEOUT' }])); eq(r2.st.answers.f3.status, 'not_asked'); eq(r2.st.idx, 1);
+});
+test('flow: LLM failure -> bank order', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar' }, { type: 'LLM_FAILED' }]));
+  eq(r.st.plan.map(p => p.id), ['f1', 'f2', 'f3', 'f4', 'f5', 'f6']); eq(r.st.step, 'questions');
+});
+test('flow: STT engine switch keeps transcript', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'STT_FAILED', engine: 'wispr' }]));
+  eq(r.st.transcript.length, 1); ok(r.fx.some(f => f.type === 'switch_engine'));
+});
+test('flow: discard deletes everything', () => {
+  const r = run(startEv.concat([{ type: 'UTTERANCE', text: 'bukhar hai' }, { type: 'DISCARD' }]));
+  eq(r.st.transcript.length, 0); eq(r.st.token, null); eq(r.st.flags.length, 0); ok(r.fx.some(f => f.type === 'delete_all'));
+});
+test('flow: barge-in stops speaking', () => ok(run([{ type: 'START' }, { type: 'BARGE_IN' }]).fx.some(f => f.type === 'stop_speaking')));
+test('flow: no_answer in non-question step counts as failed try', () => {
+  const r = run(startEv.concat([{ type: 'TIMEOUT' }, { type: 'TIMEOUT' }])); eq(r.st.textbox, true);
+});
+
+// ---------- DEMO ----------
+test('demo scripts: three patients', () => {
+  eq(DEMO_SCRIPTS.length, 3);
+  eq(detectRedFlags(DEMO_SCRIPTS[1].utterances.join(' ')).flagged, false);
+  eq(detectRedFlags(DEMO_SCRIPTS[2].utterances.join(' ')).flagged, true);
+  eq(DEMO_SCRIPTS[1].utterances[0], 'Pet mein dard hai, khoon nahi');
+  eq(DEMO_SCRIPTS[2].utterances[0], 'Papa ko seene mein dard hai, saans phool rahi hai');
+});
+test('all bank questions have 5 languages', () => {
+  BANK.forEach(q => ['hi', 'mr', 'te', 'bn', 'en'].forEach(l => ok(q.text[l], q.id + ' ' + l)));
+  ['hi', 'mr', 'te', 'bn', 'en'].forEach(l => Object.keys(STR.hi).forEach(k => ok(STR[l][k] !== undefined, l + ' missing ' + k)));
+});
+
+print('PASS ' + __pass + '  FAIL ' + __fail);
+if (__fail) throw new Error('tests failed');

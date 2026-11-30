@@ -1,0 +1,224 @@
+// Static data for Nabz. No logic here; core.js imports from this file only.
+
+export const LANGS = [
+  { code: 'hi', name: 'Hindi', native: 'हिन्दी', speech: 'hi-IN', aliases: ['hindi', 'हिंदी', 'हिन्दी'] },
+  { code: 'mr', name: 'Marathi', native: 'मराठी', speech: 'mr-IN', aliases: ['marathi', 'मराठी'] },
+  { code: 'te', name: 'Telugu', native: 'తెలుగు', speech: 'te-IN', aliases: ['telugu', 'తెలుగు'] },
+  { code: 'bn', name: 'Bengali', native: 'বাংলা', speech: 'bn-IN', aliases: ['bengali', 'bangla', 'বাংলা'] },
+  { code: 'en', name: 'English', native: 'English', speech: 'en-IN', aliases: ['english', 'angrezi', 'इंग्लिश', 'अंग्रेजी'] },
+];
+
+// ---- Red flags: editable list. terms are lower-case, punctuation-free token sequences. ----
+export const RED_FLAG_SEEDS = [
+  { id: 'chest', label: 'Chest pain', terms: [
+    'seene mein dard', 'seene me dard', 'seene mai dard', 'seene ka dard', 'seena dard', 'sine mein dard',
+    'chhaati mein dard', 'chhati mein dard', 'chhati me dard', 'chhaati me dard', 'chaati mein dard', 'chhaati dard', 'chhati dard',
+    'chest pain', 'chest mein dard', 'chest me dard', 'chest tightness', 'chest tight',
+    'छाती में दर्द', 'सीने में दर्द', 'छातीत दुखत', 'छातीत दुखते', 'छातीत वेदना',
+    'ఛాతీలో నొప్పి', 'ఛాతి నొప్పి', 'বুকে ব্যথা', 'বুক ব্যথা'] },
+  { id: 'breath', label: 'Breathlessness', terms: [
+    'saans nahi aa rahi', 'saans nahi aa raha', 'saans nahi aati', 'saans nahi le pa', 'saans nahin aa rahi', 'saans nhi aa rahi',
+    'saans phool rahi', 'saans phool raha', 'saans phoolna', 'saans phoolti', 'saans lene mein takleef', 'saans lene me dikkat', 'saans lene mein dikkat',
+    'dam phool', 'dum phool', 'dam ghut', 'dum ghut', 'breathless', 'breathlessness', 'cant breathe', 'difficulty breathing', 'short of breath', 'shortness of breath',
+    'सांस नहीं आ रही', 'सांस फूल', 'दम घुट', 'धाप लागते', 'श्वास घेता येत नाही',
+    'ఊపిరి ఆడడం లేదు', 'ఊపిరి ఆడటం లేదు', 'শ্বাস নিতে কষ্ট', 'দম বন্ধ'] },
+  { id: 'faint', label: 'Fainting', terms: [
+    'behosh', 'behoshi', 'chakkar aa ke gir', 'chakkar aakar gir', 'fainted', 'fainting', 'passed out', 'blackout',
+    'बेहोश', 'बेशुद्ध', 'चक्कर आकर गिर', 'స్పృహ తప్పి', 'మూర్ఛ', 'অজ্ঞান'] },
+  { id: 'bleed', label: 'Heavy bleeding', terms: [
+    'khoon band nahi ho raha', 'khoon band nahi ho rahi', 'khoon nahi ruk raha', 'khoon nahi ruk rahi', 'khoon nahi band', 'khoon behna band nahi',
+    'bahut khoon', 'jyada khoon', 'zyada khoon', 'khoon beh raha', 'khoon bah raha', 'khoon ki ulti', 'khoon ki ulti',
+    'heavy bleeding', 'bleeding wont stop', 'bleeding not stopping', 'bleeding nahi ruk',
+    'बहुत खून', 'खून बंद नहीं', 'खून नहीं रुक', 'रक्तस्त्राव थांबत नाही', 'రక్తం ఆగడం లేదు', 'রক্ত বন্ধ হচ্ছে না'] },
+];
+// Words that negate only inside their own clause. "na" is deliberately NOT here.
+export const NEGATORS = ['nahi', 'nahin', 'nhi', 'nahee', 'no', 'not', 'never', 'nako', 'ledu', 'kaadu', 'nei', 'नहीं', 'नाही', 'नको', 'లేదు', 'కాదు', 'নেই', 'নয়'];
+// Unsure markers always flag (they also hide the "nahi" they contain from the negator check).
+export const UNSURE_MARKERS = ['pata nahi', 'pata nhi', 'pata nahin', 'pata nai', 'malum nahi', 'maloom nahi', 'shayad', 'shaayad', 'kadachit', 'maybe', 'perhaps',
+  'not sure', 'dont know', 'do not know', 'lagta hai', 'ho sakta hai', 'पता नहीं', 'शायद', 'माहित नाही', 'कदाचित', 'తెలియదు', 'বুঝতে পারছি না', 'জানি না'];
+// Tokens that split a sentence into clauses (besides punctuation).
+export const CLAUSE_WORDS = ['aur', 'lekin', 'magar', 'but', 'and', 'ya', 'or', 'ani', 'aani', 'pan', 'kinva', 'parantu', 'और', 'लेकिन', 'मगर', 'या', 'आणि', 'पण', 'किंवा', 'మరియు', 'కానీ', 'এবং', 'কিন্তু', 'বা'];
+// Filler tokens allowed between words of a red-flag phrase ("seene mein bahut dard").
+export const FILLER_WORDS = ['bahut', 'tez', 'zor', 'ka', 'ki', 'ke', 'bhaari', 'bhari', 'jyada', 'zyada', 'halka', 'achanak', 'very', 'severe', 'bahot'];
+
+// ---- Question bank. {S} = "you" / "they" (family says unhe, not aapko). ----
+const T = (hi, mr, te, bn, en) => ({ hi, mr, te, bn, en });
+export const BANK_SEED = [
+  { id: 'f1', topic: 'Fever', source: 'seed', status: 'approved',
+    text: T('{S} bukhar kab se hai?', '{S} ताप कधीपासून आहे?', '{S} జ్వరం ఎప్పటి నుండి ఉంది?', '{S} জ্বর কত দিন ধরে?', 'Since when have {S} had the fever?'),
+    simple: { hi: 'Bukhar kitne din se hai?' }, subject: { hi: ['Aapko', 'Unhe'], mr: ['तुम्हाला', 'त्यांना'], te: ['మీకు', 'వారికి'], bn: ['আপনার', 'ওনার'], en: ['you', 'they'] } },
+  { id: 'f2', topic: 'Fever', source: 'seed', status: 'approved',
+    text: T('Bukhar lagataar rehta hai ya kabhi aata kabhi jaata hai?', 'ताप सतत असतो की येतो-जातो?', 'జ్వరం ఎప్పుడూ ఉంటుందా లేక వచ్చి పోతుందా?', 'জ্বর কি সারাক্ষণ থাকে, না আসে-যায়?', 'Is the fever continuous, or does it come and go?'),
+    simple: { hi: 'Bukhar hamesha rehta hai ya aata-jaata hai?' } },
+  { id: 'f3', topic: 'Fever', source: 'seed', status: 'approved',
+    text: T('{S} thand lagti hai?', '{S} थंडी वाजते का?', '{S} చలిగా ఉందా?', '{S} কি শীত করে?', 'Do {S} feel chills?'),
+    simple: { hi: 'Thand lagti hai?' }, subject: { hi: ['Aapko', 'Unhe'], mr: ['तुम्हाला', 'त्यांना'], te: ['మీకు', 'వారికి'], bn: ['আপনার', 'ওনার'], en: ['you', 'they'] } },
+  { id: 'f4', topic: 'Fever', source: 'seed', status: 'approved',
+    text: T('Badan mein dard hai?', 'अंगदुखी आहे का?', 'ఒళ్ళు నొప్పులు ఉన్నాయా?', 'গা ব্যথা আছে কি?', 'Is there any body pain?'),
+    simple: { hi: 'Badan dukhta hai?' } },
+  { id: 'f5', topic: 'Fever', source: 'seed', status: 'approved',
+    text: T('Kya haal mein kahin safar kiya hai?', 'अलीकडे कुठे प्रवास केला आहे का?', 'ఇటీవల ఎక్కడైనా ప్రయాణం చేశారా?', 'সম্প্রতি কোথাও ভ্রমণ করেছেন কি?', 'Any recent travel?'),
+    simple: { hi: 'Kahin bahar gaye the?' } },
+  { id: 'f6', topic: 'Fever', source: 'seed', status: 'approved',
+    text: T('Koi dawai li hai?', 'कोणते औषध घेतले आहे का?', 'ఏదైనా మందులు వాడారా?', 'কোনো ওষুধ খেয়েছেন কি?', 'Any medicines taken so far?'),
+    simple: { hi: 'Koi goli ya dawai khayi?' } },
+  { id: 's1', topic: 'Stomach pain', source: 'seed', status: 'approved',
+    text: T('Pet mein dard kahan hai?', 'पोटात कुठे दुखते?', 'కడుపులో ఎక్కడ నొప్పి?', 'পেটে কোথায় ব্যথা?', 'Where is the stomach pain?'),
+    simple: { hi: 'Pet mein kahan dard hai? Haath rakh kar batayiye.' } },
+  { id: 's2', topic: 'Stomach pain', source: 'seed', status: 'approved',
+    text: T('Pet dard kab se hai?', 'पोटदुखी कधीपासून आहे?', 'కడుపు నొప్పి ఎప్పటి నుండి?', 'পেটব্যথা কত দিন ধরে?', 'Since when is the stomach pain?'),
+    simple: { hi: 'Pet dard kitne din se hai?' } },
+  { id: 's3', topic: 'Stomach pain', source: 'seed', status: 'approved',
+    text: T('Khaane ke baad dard badhta hai?', 'जेवणानंतर दुखणे वाढते का?', 'తిన్న తర్వాత నొప్పి పెరుగుతుందా?', 'খাবারের পর ব্যথা বাড়ে কি?', 'Is it related to food?'),
+    simple: { hi: 'Khana khane ke baad dard hota hai?' } },
+  { id: 's4', topic: 'Stomach pain', source: 'seed', status: 'approved',
+    text: T('Ulti hui hai?', 'उलटी झाली का?', 'వాంతులు అయ్యాయా?', 'বমি হয়েছে কি?', 'Any vomiting?'),
+    simple: { hi: 'Ulti hui?' } },
+  { id: 's5', topic: 'Stomach pain', source: 'seed', status: 'approved',
+    text: T('Potty ya ulti mein khoon aaya?', 'शौचात किंवा उलटीत रक्त आले का?', 'మలం లేదా వాంతిలో రక్తం పడిందా?', 'মলে বা বমিতে রক্ত পড়েছে কি?', 'Any blood in stool or vomit?'),
+    simple: { hi: 'Potty ya ulti mein laal khoon dikha?' } },
+  { id: 's6', topic: 'Stomach pain', source: 'doctor', status: 'approved',
+    text: T('Dard ki goli (painkiller) li hai?', 'वेदनाशामक गोळी घेतली आहे का?', 'నొప్పి మాత్రలు వేసుకున్నారా?', 'ব্যথার ওষুধ খেয়েছেন কি?', 'Have painkillers been taken?'),
+    simple: { hi: 'Dard ki goli khayi?' } },
+  { id: 'x1', topic: 'General', source: 'seed', status: 'proposed',
+    text: T('Kisi dawai se allergy hai?', 'कोणत्या औषधाची अ‍ॅलर्जी आहे का?', 'ఏ మందుకైనా అలెర్జీ ఉందా?', 'কোনো ওষুধে অ্যালার্জি আছে কি?', 'Any allergy to medicines?'),
+    simple: { hi: 'Kisi dawai se rash ya khujli hoti hai?' } },
+  { id: 'x2', topic: 'General', source: 'seed', status: 'proposed',
+    text: T('Sugar ya BP ki bimari hai?', 'मधुमेह किंवा रक्तदाब आहे का?', 'షుగర్ లేదా బీపీ ఉందా?', 'ডায়াবেটিস বা প্রেসার আছে কি?', 'Any diabetes or blood pressure?'),
+    simple: { hi: 'Sugar ya BP ki dawai chalti hai?' } },
+];
+
+// ---- UI strings (spoken and shown). Hindi is Roman script as in the product spec. ----
+export const STR = {
+  hi: {
+    langPrompt: 'Kaunsi bhasha?', whoPrompt: 'Aap patient hain ya parivaar se?', whoSelf: 'Main patient hoon', whoFamily: 'Parivaar se',
+    complaintSelf: 'Apni takleef bataiye.', complaintFamily: 'Unki takleef bataiye.',
+    retry: 'Maaf kijiye, phone paas rakh kar phir se boliye.',
+    mismatch: 'Lagta hai aap {L} bol rahe hain. {L} mein baat karein?',
+    simplerLead: 'Aasaan shabdon mein:', deflect: 'Doctor aapka note padhkar batayenge.',
+    readbackSelf: 'Aapne kaha:', readbackFamily: 'Aapne bataya:', readbackAsk: 'Sahi hai?',
+    submitPrompt: 'Note doctor ko bhejein?', submit: 'Submit karein', dontSubmit: 'Submit na karein',
+    token: 'Aapka token {n} hai.', discarded: 'Aapka sab data hata diya gaya hai.',
+    doctorSaid: 'Doctor ne kaha:', doctorWrote: 'Doctor ne likha:', askDoctor: 'Yeh doctor se poochhiye.',
+    thinking: 'Ek minute...', typeHere: 'Yahan likhiye', send: 'Bhejiye', listen: 'Suniye', ask: 'Poochiye', speak: 'Bolna hai',
+    askMedQ: 'Apna sawal boliye.', noRx: 'Abhi koi parcha nahi hai.', enterToken: 'Apna token number likhiye',
+  },
+  mr: {
+    langPrompt: 'कोणती भाषा?', whoPrompt: 'तुम्ही रुग्ण आहात की कुटुंबातील?', whoSelf: 'मी रुग्ण आहे', whoFamily: 'कुटुंबातून',
+    complaintSelf: 'तुमचा त्रास सांगा.', complaintFamily: 'त्यांचा त्रास सांगा.',
+    retry: 'क्षमा करा, फोन जवळ धरून पुन्हा बोला.',
+    mismatch: 'तुम्ही {L} बोलत आहात असे वाटते. {L} मध्ये बोलूया का?',
+    simplerLead: 'सोप्या शब्दांत:', deflect: 'डॉक्टर तुमची नोंद वाचून सांगतील.',
+    readbackSelf: 'तुम्ही सांगितले:', readbackFamily: 'तुम्ही सांगितले:', readbackAsk: 'बरोबर आहे का?',
+    submitPrompt: 'नोंद डॉक्टरांना पाठवू का?', submit: 'पाठवा', dontSubmit: 'पाठवू नका',
+    token: 'तुमचा टोकन {n} आहे.', discarded: 'तुमची सर्व माहिती काढून टाकली आहे.',
+    doctorSaid: 'डॉक्टर म्हणाले:', doctorWrote: 'डॉक्टरांनी लिहिले:', askDoctor: 'हे डॉक्टरांना विचारा.',
+    thinking: 'एक मिनिट...', typeHere: 'येथे लिहा', send: 'पाठवा', listen: 'ऐका', ask: 'विचारा', speak: 'बोलायचे आहे',
+    askMedQ: 'तुमचा प्रश्न बोला.', noRx: 'अजून चिठ्ठी नाही.', enterToken: 'तुमचा टोकन क्रमांक लिहा',
+  },
+  te: {
+    langPrompt: 'ఏ భాష?', whoPrompt: 'మీరు రోగి లేదా కుటుంబ సభ్యులా?', whoSelf: 'నేనే రోగిని', whoFamily: 'కుటుంబ సభ్యుడిని',
+    complaintSelf: 'మీ ఇబ్బంది చెప్పండి.', complaintFamily: 'వారి ఇబ్బంది చెప్పండి.',
+    retry: 'క్షమించండి, ఫోన్ దగ్గరగా పెట్టి మళ్ళీ చెప్పండి.',
+    mismatch: 'మీరు {L} మాట్లాడుతున్నట్లు ఉంది. {L}లో మాట్లాడదామా?',
+    simplerLead: 'సులభంగా:', deflect: 'డాక్టర్ మీ నోట్ చదివి చెబుతారు.',
+    readbackSelf: 'మీరు చెప్పింది:', readbackFamily: 'మీరు చెప్పింది:', readbackAsk: 'సరైనదేనా?',
+    submitPrompt: 'నోట్‌ను డాక్టర్‌కు పంపాలా?', submit: 'పంపండి', dontSubmit: 'పంపవద్దు',
+    token: 'మీ టోకెన్ {n}.', discarded: 'మీ సమాచారం అంతా తొలగించబడింది.',
+    doctorSaid: 'డాక్టర్ చెప్పారు:', doctorWrote: 'డాక్టర్ రాశారు:', askDoctor: 'ఇది డాక్టర్‌ను అడగండి.',
+    thinking: 'ఒక్క నిమిషం...', typeHere: 'ఇక్కడ రాయండి', send: 'పంపండి', listen: 'వినండి', ask: 'అడగండి', speak: 'మాట్లాడండి',
+    askMedQ: 'మీ ప్రశ్న చెప్పండి.', noRx: 'ఇంకా చీటీ లేదు.', enterToken: 'మీ టోకెన్ నంబర్ రాయండి',
+  },
+  bn: {
+    langPrompt: 'কোন ভাষা?', whoPrompt: 'আপনি রোগী না পরিবারের সদস্য?', whoSelf: 'আমি রোগী', whoFamily: 'পরিবারের সদস্য',
+    complaintSelf: 'আপনার সমস্যা বলুন।', complaintFamily: 'ওনার সমস্যা বলুন।',
+    retry: 'দুঃখিত, ফোন কাছে ধরে আবার বলুন।',
+    mismatch: 'মনে হচ্ছে আপনি {L} বলছেন। {L}-এ কথা বলব?',
+    simplerLead: 'সহজ ভাষায়:', deflect: 'ডাক্তার আপনার নোট পড়ে বলবেন।',
+    readbackSelf: 'আপনি বলেছেন:', readbackFamily: 'আপনি বলেছেন:', readbackAsk: 'ঠিক আছে?',
+    submitPrompt: 'নোট ডাক্তারকে পাঠাব?', submit: 'পাঠান', dontSubmit: 'পাঠাবেন না',
+    token: 'আপনার টোকেন {n}।', discarded: 'আপনার সব তথ্য মুছে ফেলা হয়েছে।',
+    doctorSaid: 'ডাক্তার বলেছেন:', doctorWrote: 'ডাক্তার লিখেছেন:', askDoctor: 'এটা ডাক্তারকে জিজ্ঞাসা করুন।',
+    thinking: 'এক মিনিট...', typeHere: 'এখানে লিখুন', send: 'পাঠান', listen: 'শুনুন', ask: 'জিজ্ঞাসা করুন', speak: 'বলুন',
+    askMedQ: 'আপনার প্রশ্ন বলুন।', noRx: 'এখনও প্রেসক্রিপশন নেই।', enterToken: 'আপনার টোকেন নম্বর লিখুন',
+  },
+  en: {
+    langPrompt: 'Which language?', whoPrompt: 'Are you the patient, or a family member?', whoSelf: 'I am the patient', whoFamily: 'Family member',
+    complaintSelf: 'Please tell me your problem.', complaintFamily: 'Please tell me their problem.',
+    retry: 'Sorry, please hold the phone close and say that again.',
+    mismatch: 'It sounds like you are speaking {L}. Shall we continue in {L}?',
+    simplerLead: 'In simpler words:', deflect: 'The doctor will read your note and tell you.',
+    readbackSelf: 'You said:', readbackFamily: 'You said:', readbackAsk: 'Is that right?',
+    submitPrompt: 'Send this note to the doctor?', submit: 'Submit', dontSubmit: "Don't submit",
+    token: 'Your token is {n}.', discarded: 'All your data has been deleted.',
+    doctorSaid: 'Doctor said:', doctorWrote: 'Doctor wrote:', askDoctor: 'Please ask the doctor this.',
+    thinking: 'One moment...', typeHere: 'Type here', send: 'Send', listen: 'Listen', ask: 'Ask', speak: 'Speak',
+    askMedQ: 'Say your question.', noRx: 'No prescription yet.', enterToken: 'Enter your token number',
+  },
+};
+
+// ---- Language-detection marker words (Roman and native scripts). ----
+export const LANG_MARKERS = {
+  hi: ['hai', 'hain', 'nahi', 'mujhe', 'bukhar', 'kab', 'se', 'ho', 'raha', 'rahi', 'mein', 'kya', 'aur', 'dard', 'din', 'haan', 'है', 'हैं', 'मुझे', 'नहीं', 'बुखार', 'में', 'क्या', 'और', 'दर्द', 'हूँ', 'हूं'],
+  mr: ['aahe', 'ahe', 'mala', 'nahi', 'khup', 'taap', 'ani', 'kay', 'vajte', 'thandi', 'kadhi', 'zale', 'jhale', 'dukhte', 'होय', 'आहे', 'मला', 'नाही', 'खूप', 'ताप', 'आणि', 'काय', 'वाजते', 'झाले', 'दुखते', 'आहेत'],
+  te: ['naaku', 'undi', 'ledu', 'jwaram', 'nenu', 'enduku', 'avunu', 'నాకు', 'ఉంది', 'లేదు', 'జ్వరం', 'నేను', 'అవును', 'ఎందుకు', 'ఉన్నాయి', 'నొప్పి'],
+  bn: ['amar', 'ache', 'nei', 'jwor', 'hocche', 'ami', 'কেন', 'আমার', 'আছে', 'নেই', 'জ্বর', 'আমি', 'হচ্ছে', 'ব্যথা', 'হ্যাঁ'],
+  en: ['the', 'is', 'have', 'since', 'pain', 'fever', 'yes', 'no', 'days', 'for', 'my', 'and', 'i', 'am', 'it'],
+};
+export const SCRIPT_LANG = [
+  { re: /[ఀ-౿]/, lang: 'te' },
+  { re: /[ঀ-৿]/, lang: 'bn' },
+];
+
+// ---- Answer interpretation lexicons ----
+export const YES_WORDS = ['haan', 'han', 'ha', 'haa', 'ji', 'yes', 'yeah', 'yep', 'ok', 'okay', 'theek', 'thik', 'sahi', 'barobar', 'bilkul', 'hoy', 'ho', 'avunu', 'हां', 'हाँ', 'जी', 'ठीक', 'सही', 'होय', 'बरोबर', 'అవును', 'సరే', 'হ্যাঁ', 'ঠিক'];
+export const NO_WORDS = ['nahi', 'nahin', 'nhi', 'no', 'nope', 'nako', 'ledu', 'नहीं', 'नाही', 'नको', 'లేదు', 'না'];
+export const DONT_KNOW = ['pata nahi', 'pata nhi', 'pata nahin', 'malum nahi', 'maloom nahi', 'yaad nahi', 'dont know', 'do not know', 'not sure', 'पता नहीं', 'माहित नाही', 'తెలియదు', 'জানি না', 'पता नही'];
+export const NOT_UNDERSTOOD = ['samjha nahi', 'samjha nhi', 'samajh nahi', 'samajh nahi aaya', 'samjhi nahi', 'dobara', 'phir se bolo', 'repeat', 'say again', 'i did not understand', 'dont understand', 'समझा नहीं', 'समझ नहीं आया', 'समजले नाही', 'అర్థం కాలేదు', 'বুঝিনি', 'বুঝতে পারিনি'];
+export const DIAGNOSIS_REQUESTS = ['mujhe kya hua', 'kya hua hai mujhe', 'mujhe kya bimari', 'kya bimari hai', 'kaun si bimari', 'konsi bimari', 'what do i have', 'what is wrong with me', 'what happened to me', 'is it serious', 'mala kay zale', 'mala kay jhale', 'naaku emi aindi', 'amar ki hoyeche',
+  'मुझे क्या हुआ', 'क्या बीमारी', 'मला काय झाले', 'నాకు ఏమైంది', 'আমার কী হয়েছে'];
+// Medicine-question intents.
+export const WHY_WORDS = ['kyun', 'kyu', 'kyon', 'kyo', 'kisliye', 'kis liye', 'kis cheez', 'kis kaam', 'why', 'for what', 'what is it for', 'kashasathi', 'enduku', 'endhuku', 'keno', 'क्यों', 'किसलिए', 'का', 'कशासाठी', 'ఎందుకు', 'దేనికి', 'কেন', 'কীসের জন্য'];
+export const HOW_WORDS = ['kab', 'kaise', 'kitni', 'kitna', 'kitne', 'kab tak', 'kitni baar', 'when', 'how', 'how much', 'how many', 'dose', 'dosage', 'timing', 'kevha', 'kasa', 'kiti', 'ఎప్పుడు', 'ఎలా', 'ఎన్ని', 'কখন', 'কীভাবে', 'কতবার', 'कब', 'कैसे', 'कितनी', 'कितना', 'कधी', 'कसे'];
+
+// ---- Known medicines (for "Needs check" and translation guard). aliases are other-script spellings. ----
+export const KNOWN_MEDICINES = [
+  { name: 'paracetamol', aliases: ['पैरासिटामोल', 'पॅरासिटामॉल', 'పారాసెటమాల్', 'প্যারাসিটামল'] },
+  { name: 'dolo', aliases: ['डोलो'] },
+  { name: 'crocin', aliases: ['क्रोसिन'] },
+  { name: 'cetirizine', aliases: ['सेट्रिजिन', 'సెటిరిజైన్', 'সেটিরিজিন'] },
+  { name: 'azithromycin', aliases: ['एज़िथ्रोमाइसिन', 'అజిత్రోమైసిన్'] },
+  { name: 'amoxicillin', aliases: ['अमोक्सिसिलिन', 'అమోక్సిసిలిన్'] },
+  { name: 'ibuprofen', aliases: ['आइबुप्रोफेन', 'ఇబుప్రోఫెన్'] },
+  { name: 'pantoprazole', aliases: ['पैंटोप्राज़ोल', 'పాంటోప్రజోల్'] },
+  { name: 'omeprazole', aliases: ['ओमेप्राज़ोल'] },
+  { name: 'ondansetron', aliases: ['ओन्डान्सेट्रॉन'] },
+  { name: 'ors', aliases: ['ओआरएस'] },
+  { name: 'metformin', aliases: ['मेटफॉर्मिन'] },
+  { name: 'aspirin', aliases: ['एस्पिरिन'] },
+  { name: 'diclofenac', aliases: ['डाइक्लोफेनाक'] },
+  { name: 'domperidone', aliases: ['डोम्पेरिडोन'] },
+  { name: 'vitamin', aliases: ['विटामिन'] },
+  { name: 'ranitidine', aliases: [] },
+  { name: 'loperamide', aliases: [] },
+  { name: 'dicyclomine', aliases: [] },
+  { name: 'ciprofloxacin', aliases: [] },
+  { name: 'levocetirizine', aliases: [] },
+];
+export const MED_MARKERS = ['tab', 'tablet', 'cap', 'capsule', 'syp', 'syrup', 'inj', 'injection', 'drops', 'ointment', 'cream', 'goli', 'dawai', 'dawa'];
+export const NUMBER_WORD_HINTS = [];
+
+// ---- Demo: three patients played aloud as backup. utterances = what the patient says after language/who
+// are tapped (complaint, then one answer per planned question, then the read-back reply). llm = canned extractor output. ----
+export const DEMO_SCRIPTS = [
+  { title: 'Fever patient', lang: 'hi', who: 'self',
+    utterances: ['Teen din se bukhar hai, kabhi aata kabhi jaata', 'Haan, raat ko', 'Pata nahi', 'Nahi', 'Haan'],
+    llm: { complaints: ['bukhar 3 din se'], answered: [{ bankId: 'f1', status: 'said', quote: 'teen din se bukhar' }, { bankId: 'f2', status: 'said', quote: 'kabhi aata kabhi jaata' }],
+      questions: [{ bankId: 'f3' }, { bankId: 'f4' }, { bankId: 'f5' }] } },
+  { title: 'Stomach pain, no red flag', lang: 'hi', who: 'self',
+    utterances: ['Pet mein dard hai, khoon nahi', 'Upar ki taraf', 'Do din se', 'Nahi', 'Haan'],
+    llm: { complaints: ['pet dard'], answered: [], questions: [{ bankId: 's1' }, { bankId: 's2' }, { bankId: 's3' }] } },
+  { title: 'Family member, red flag', lang: 'hi', who: 'family',
+    utterances: ['Papa ko seene mein dard hai, saans phool rahi hai', 'Haan, bahut', 'Haan'],
+    llm: { complaints: ['seene mein dard', 'saans phoolna'], answered: [], questions: [{ text: 'Kya pasina aa raha hai?' }] } },
+];

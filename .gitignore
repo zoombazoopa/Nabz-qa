@@ -1,0 +1,4 @@
+.env
+.DS_Store
+tests/.bundle.tmp.js
+*.log
