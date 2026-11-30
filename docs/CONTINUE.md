@@ -53,7 +53,11 @@
      ```bash
      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --no-pdf-header-footer --print-to-pdf=Nabz-pitch-deck.pdf file://$PWD/deck.html
      ```
-4. **Make the public repo.** This repo, `zoombazoopa/Nabz-qa`, is PRIVATE by the user's choice. For submission, create a public repo from the final version, then update the repo link in the deck and README.
+4. **Make the final public repo.** `zoombazoopa/Nabz-qa` is now PUBLIC, with GitHub Pages live at https://zoombazoopa.github.io/Nabz-qa/ (use it for the hackathon's live-link bonus). For the final submission:
+   - Create a new public repo named `Nabz` from the final version, and enable Pages there.
+   - Update the repo and live links in the deck and README.
+   - Then make `Nabz-qa` private.
+   - `zoombazoopa/nabz-live` is a leftover public repo with only the site files and Pages off. Delete it from its Settings page.
 5. **The user records the video:**
    - Chrome, http://localhost:3000, allow the mic.
    - Upload to YouTube as Unlisted, 3:00 or less.

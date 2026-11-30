@@ -38,7 +38,7 @@ There are no keys and no `.env` file needed. API keys are optional (see "Keys").
   - the prompts
   - the doctor's questions, in both the patient and family-member forms
   - "Aapka token N hai"
-- They cover Hindi, Marathi, Telugu, Bengali and English: 264 lines, about 4 MB.
+- They cover Hindi, Marathi, Telugu, Bengali and English: 334 lines, about 5 MB.
 - **Voice credit:** the clips were generated once with [ElevenLabs](https://elevenlabs.io) (voice "Jessica", model `eleven_v3`) by `tools/make_voices.py`.
 - **Everything else** uses the device's own voice:
   - the read-back of the patient's own words
