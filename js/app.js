@@ -491,6 +491,7 @@ function patientView() {
     for (const f of r.effects) {
       if (f.type === 'speak') {
         if (f.kind === 'readback' || f.kind === 'pickrow') { if (f.rows) rbRows = f.rows; if (f.kind === 'readback') rbAsk = f.ask; }
+        el.live.textContent = ''; // a new prompt: don't show the previous answer under it
         showSay(f); render();
         if (!skipSpeech) { phase('SPEECH_STARTED'); render(); await speak(f.text, L()); phase('SPEECH_ENDED'); render(); }
       }
