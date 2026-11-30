@@ -292,13 +292,32 @@ const quoteCls = t => 'voice' + (NON_LATIN.test(String(t || '')) ? ' nonlatin' :
 
 // ------------------------------------------------------------------ routing
 const patientOnly = location.hash === '#patient'; // the QR link shows ONLY the patient view
-const route = () => patientOnly ? 'patient' : (location.hash || '#doctor').slice(1);
+const route = () => patientOnly ? 'patient' : (location.hash || '#home').slice(1) || 'home';
 window.addEventListener('hashchange', () => start());
 function start() {
   stopListening(); stopSpeech(); clearInterval(window.__nabzPoll);
+  if (window.__nabzStorage) { window.removeEventListener('storage', window.__nabzStorage); window.__nabzStorage = null; }
   db = loadDb();
   const r = route();
-  if (r === 'patient') patientView(); else if (r === 'nurse') nurseView(); else doctorView(r.startsWith('doctor:') ? r.slice(7) : 'queue');
+  if (r === 'patient') patientView();
+  else if (r === 'staff' || r === 'nurse' || r === 'doctor:nurse') { if (r !== 'staff') location.replace('#staff'); else staffView(); } // old nurse routes lead to the staff journey
+  else if (r === 'doctor' || r.startsWith('doctor:')) doctorView(r.startsWith('doctor:') ? r.slice(7) : 'queue');
+  else homeView();
+}
+
+// ================================================================== HOME (role chooser)
+function homeView() {
+  document.documentElement.lang = 'en';
+  const key = (href, deva, en, line) => h('a', { class: 'rolekey', href }, h('span', { class: 'rk-deva', lang: 'hi' }, deva), h('span', { class: 'rk-en' }, en), h('span', { class: 'rk-line' }, line));
+  mount(h('div', { class: 'home' },
+    h('header', { class: 'home-head' }, brand(), h('p', { class: 'eng' }, 'waiting-room voice intake')),
+    h('main', { class: 'home-main' },
+      h('h1', { class: 'home-title' }, 'Who are you?'),
+      h('nav', { class: 'rolekeys', 'aria-label': 'Choose your role' },
+        key('#patient', 'मरीज़', 'Patient', 'apni takleef bataiye / tell us what\u2019s wrong'),
+        key('#doctor:queue', 'डॉक्टर', 'Doctor', 'queue and summaries'),
+        key('#staff', 'अस्पताल स्टाफ़', 'Hospital staff', 'nurse alerts')),
+      h('a', { class: 'home-demo', href: '#doctor:demo' }, 'play the demo (for judges)'))));
 }
 
 // ================================================================== PATIENT VIEW (only this view is reachable from the QR link)
@@ -477,7 +496,7 @@ function patientView() {
 // ================================================================== DOCTOR VIEW
 const DOC_TABS = [['queue', 'Queue'], ['bank', 'Questions'], ['rx', 'Prescription'], ['flags', 'Red flags']];
 function shell(active, ...body) {
-  const link = location.origin + location.pathname + '#patient', open = buildNurseAlerts(db.patients, db.nurseLog).length;
+  const link = location.origin + location.pathname + '#patient';
   const tab = (k, n, extra) => h('a', { href: '#doctor:' + k, class: 'nav-link' + (k === active ? ' active' : ''), 'aria-current': k === active ? 'page' : false }, n, extra);
   const plink = h('details', { class: 'plink' }, h('summary', {}, 'Patient link'),
     h('div', { class: 'plink-pop' }, h('strong', {}, 'Patient link (QR target): '), h('a', { href: link, target: '_blank' }, link), ' ',
@@ -487,14 +506,13 @@ function shell(active, ...body) {
   return h('div', { class: 'app' },
     h('header', { class: 'topbar' }, brand('#doctor:queue'),
       h('nav', { class: 'nav', 'aria-label': 'Main' },
-        h('div', { class: 'nav-group', role: 'group', 'aria-label': 'Doctor' }, h('span', { class: 'nav-role', 'aria-hidden': 'true' }, 'Doctor'), DOC_TABS.map(([k, n]) => tab(k, n))),
-        h('div', { class: 'nav-group nurse', role: 'group', 'aria-label': 'Nurse' }, tab('nurse', 'Nurse', open ? h('span', { class: 'count', 'aria-label': open + ' open alerts' }, open) : null))),
-      h('div', { class: 'utils', role: 'group', 'aria-label': 'Setup' }, tab('demo', 'Demo'), tab('settings', 'Settings'), plink)),
+        h('div', { class: 'nav-group', role: 'group', 'aria-label': 'Doctor' }, h('span', { class: 'nav-role', 'aria-hidden': 'true' }, 'Doctor'), DOC_TABS.map(([k, n]) => tab(k, n)))),
+      h('div', { class: 'utils', role: 'group', 'aria-label': 'Setup' }, tab('demo', 'Demo'), tab('settings', 'Settings'), plink, h('a', { class: 'switch-role', href: '#home' }, 'switch role'))),
     h('main', { class: 'main main-' + active }, active === 'queue' ? body : h('div', { class: 'page' }, body)));
 }
 let selected = null;
 function doctorView(tab) {
-  const views = { queue: tabQueue, bank: tabBank, rx: tabRx, flags: tabFlags, nurse: () => nurseBody(rerender), demo: tabDemo, settings: tabSettings };
+  const views = { queue: tabQueue, bank: tabBank, rx: tabRx, flags: tabFlags, demo: tabDemo, settings: tabSettings };
   const rerender = () => mount(shell(tab, (views[tab] || tabQueue)(rerender)));
   rerender();
 }
@@ -612,7 +630,20 @@ function voicesCard() {
 }
 
 // ================================================================== NURSE
-function nurseView() { const re = () => mount(shell('nurse', nurseBody(re))); re(); }
+function staffView() {
+  document.documentElement.lang = 'en';
+  const re = () => {
+    const open = buildNurseAlerts(db.patients, db.nurseLog).length;
+    mount(h('div', { class: 'app' },
+      h('header', { class: 'topbar' }, brand('#staff'), h('span', { class: 'role-tag' }, 'hospital staff'),
+        h('div', { class: 'utils' }, h('span', { class: 'count' + (open ? '' : ' zero'), role: 'status', 'aria-label': open + ' open alerts' }, open), h('a', { class: 'switch-role', href: '#home' }, 'switch role'))),
+      h('main', { class: 'main' }, h('div', { class: 'page' }, nurseBody(re)))));
+  };
+  re();
+  // live refresh: another tab (patient submits, doctor changes) writes storage; re-render unless the nurse is typing
+  window.__nabzStorage = () => { if (document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement.value) return; db = loadDb(); re(); };
+  window.addEventListener('storage', window.__nabzStorage);
+}
 function nurseBody(rerender) {
   const alerts = buildNurseAlerts(db.patients, db.nurseLog, Date.now()), labels = Object.fromEntries(Object.keys(NURSE_ACTION_INFO).map(k => [k, NURSE_ACTION_INFO[k].label]));
   const main = [h('h1', { class: 'page-title' }, 'Nurse alerts')];
@@ -654,7 +685,7 @@ function tabDemo(rerender) {
     }
     btn.disabled = false; saveDb();
   };
-  return [h('h1', { class: 'page-title' }, 'Demo'), h('p', { class: 'muted lede' }, 'Plays the fever patient (age and sex skipped), the stomach-pain patient (41\u201360, M; "Khoon nahi aaya": no flag) and a family member (60+, M) ("seene mein dard, saans phool rahi": flag). Results appear in Queue and Nurse like real patients.'), h('div', { class: 'row' }, btn,
+  return [h('h1', { class: 'page-title' }, 'Demo'), h('p', { class: 'muted lede' }, 'Plays the fever patient (age and sex skipped), the stomach-pain patient (41\u201360, M; "Khoon nahi aaya": no flag) and a family member (60+, M) ("seene mein dard, saans phool rahi": flag). Results appear in Queue (and as staff alerts) like real patients.'), h('div', { class: 'row' }, btn,
     h('button', { onclick: () => { db.patients = db.patients.filter(p => !p.demo); saveDb(); rerender(); } }, 'Remove demo patients')), log];
 }
 

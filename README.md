@@ -18,12 +18,12 @@ There are no keys and no `.env` file needed. API keys are optional (see "Keys").
 
 ## Try it in 2 minutes
 
-1. **Demo tab.** Open `#doctor:demo` and press "Play demo". It plays 3 patients aloud: a fever patient, a stomach-pain patient who says "Khoon nahi aaya" (no flag), and a family member who says "seene mein dard, saans phool rahi" (red flag). They land in Queue and Nurse like real patients.
-2. **Patient flow.** Open `#patient`. Choose a language, say who is speaking, then describe the problem. Answer by typing, or by mic in Chrome (the mic needs `localhost` or https). "Bolna hai" cuts Nabz's speech short and starts listening.
-3. **Doctor queue and summary.** In Queue, tokens are in token order. Open one to see the summary: your question, said / denied / don't know / not asked, and the patient's exact words. "Incorrect" strikes a line. A flag only adds a badge.
-4. **Prescription.** In the Prescription tab, write a prescription and an explanation, tick both consents, and save. On the patient screen, enter the token and press **Suniye** (Nabz reads the prescription aloud) or **Poochiye** (the patient asks a question about the medicine).
-5. **Nurse.** The Nurse tab shows red-flag alerts with the exact quote. Actions: See earlier, Keep in queue, Send to emergency. The nurse can also propose a missed red-flag phrase for the doctor to approve.
-6. **`#patient`.** `http://localhost:3000/#patient` shows only the patient screen. It is the target for a QR code in the waiting room.
+Nabz opens on a **role chooser** (`#home`, also the default for an empty hash). Pick one of three journeys; each shows only its own screens, and "switch role" returns to the chooser.
+
+1. **Patient** (`#patient`). Choose a language, say who is speaking, then describe the problem. Answer by typing, or by mic in Chrome (the mic needs `localhost` or https). "Bolna hai" cuts Nabz's speech short and starts listening. This screen is locked: no nav and no link to other roles, so it is the target for a QR code in the waiting room (`http://localhost:3000/#patient`).
+2. **Doctor** (`#doctor:queue`). Tabs: Queue, Questions, Prescription, Red flags (Settings and Demo sit quietly on the right). In Queue, tokens are in token order; red flags show only as a marker. Open one to see the summary: your question, said / denied / don't know / not asked, and the patient's exact words. "Incorrect" strikes a line. In Prescription, write a prescription and an explanation, tick both consents, and save; on the patient screen enter the token and press **Suniye** (Nabz reads it aloud) or **Poochiye** (ask about the medicine).
+3. **Hospital staff** (`#staff`). Only the nurse view: red-flag alerts with the exact quote and matched/unsure tags. Actions: See earlier, Keep in queue, Send to emergency. A log, and a "missed red flag" box to propose a phrase for the doctor to approve. (`#doctor:nurse` redirects here.)
+4. **Demo for judges** (`#doctor:demo`, linked quietly on the chooser). Press "Play demo": 3 patients aloud, a fever patient, a stomach-pain patient who says "Khoon nahi aaya" (no flag), and a family member who says "seene mein dard, saans phool rahi" (red flag). They land in the doctor Queue, and the red-flag one appears under Hospital staff.
 
 ## Keys (optional)
 

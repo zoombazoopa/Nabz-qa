@@ -402,6 +402,24 @@ p.badge{display:flex;width:fit-content;margin:.5em 0}
 
 .parcha:not(:has(>.gaps))>.sheet-head{grid-column:1/-1}
 .parcha:not(:has(>.asked))>.complaint{grid-column:1/-1}
+/* ---------------------------------------------------------------- role chooser + staff header */
+.home{min-height:100vh;min-height:100dvh;max-width:720px;margin:0 auto;padding:36px 20px 40px;display:flex;flex-direction:column;gap:28px}
+.home-head{display:flex;flex-direction:column;gap:6px}
+.home-head .wordmark{font-size:26px}
+.home-main{display:flex;flex-direction:column;gap:22px}
+.home-title{font-size:15px;font-weight:600;letter-spacing:.02em;color:var(--engrave);text-shadow:0 1px 0 var(--hi);text-transform:lowercase}
+.rolekeys{display:flex;flex-direction:column;gap:14px}
+.rolekey{display:flex;flex-direction:column;gap:2px;padding:20px 22px 18px;margin-bottom:5px;border-radius:16px;background:var(--key);color:var(--key-dark);text-decoration:none;box-shadow:var(--travel);transition:transform .06s,box-shadow .06s}
+.rolekey:active{transform:translateY(3px);box-shadow:var(--travel-in)}
+.rk-deva{font-family:var(--deva);font-weight:700;font-size:34px;line-height:1.3}
+.rk-en{font-size:15px;font-weight:600;color:var(--engrave);text-transform:lowercase;letter-spacing:.02em}
+.rk-line{margin-top:6px;font-size:16px;color:var(--muted)}
+.home-demo{align-self:flex-start;font-size:14px;color:var(--muted);text-underline-offset:3px;padding:8px 0}
+.role-tag{font-size:13px;font-weight:600;color:var(--engrave);text-transform:lowercase;text-shadow:0 1px 0 var(--hi)}
+.role-tag::before{content:"\00b7";margin-right:10px}
+.switch-role{font-size:14px;font-weight:600;color:var(--engrave);text-transform:lowercase;text-underline-offset:3px;white-space:nowrap;padding:8px 4px}
+.count.zero{background:var(--chassis-lo);color:var(--engrave)}
+@media (min-width:760px){.rolekeys{flex-direction:row}.rolekey{flex:1;min-height:170px}.rk-deva{font-size:30px}}
 /* ---------------------------------------------------------------- narrow screens */
 @media (max-width:1100px){
   .topbar{gap:18px;padding:0 18px}
