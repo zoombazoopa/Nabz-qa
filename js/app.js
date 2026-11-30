@@ -1,6 +1,6 @@
 // Nabz UI: DOM, speech, network, storage. All decisions come from core.js.
 import {
-  ERROR_POLICY, NURSE_ACTIONS, initPatientState, patientReduce, stepListens, chooseSttEngine, shouldRetry, timeoutFor,
+  ERROR_POLICY, NURSE_ACTIONS, spokenText, initPatientState, patientReduce, stepListens, chooseSttEngine, shouldRetry, timeoutFor,
   chooseSpokenPrescription, answerMedicineQuestion, canReleasePrescription, detectRedFlags, medicineNeedsCheck,
   parseDoctorQuestion, addQuestionToBank, confirmQuestion, approveProposed, rejectProposed,
   buildDoctorQueue, buildSummary, markLineIncorrect, buildNurseAlerts, recordNurseAction,
@@ -45,9 +45,11 @@ const mount = (...n) => { root.replaceChildren(...n); };
 // ------------------------------------------------------------------ speech output
 const langCode = l => (LANGS.find(x => x.code === l) || LANGS[4]).speech;
 let speaking = false;
+// Prefer Chrome's Google voice for the language (more natural than most OS voices), then any exact match, then any same-language voice.
 function pickVoice(code) {
-  const vs = speechSynthesis.getVoices();
-  return vs.find(v => v.lang === code) || vs.find(v => v.lang.replace('_', '-').startsWith(code.slice(0, 2)));
+  const vs = speechSynthesis.getVoices(), norm = v => v.lang.replace('_', '-');
+  const same = vs.filter(v => norm(v) === code), near = vs.filter(v => norm(v).startsWith(code.slice(0, 2)));
+  return same.find(v => /google/i.test(v.name)) || near.find(v => /google/i.test(v.name)) || same[0] || near[0];
 }
 // While Nabz speaks the mic is off. The patient taps "Bolna hai" to cut it short (see patientView).
 function speak(text, lang, o) {
@@ -55,8 +57,8 @@ function speak(text, lang, o) {
   return new Promise(resolve => {
     if (!('speechSynthesis' in window)) { setTimeout(resolve, 600); return; }
     speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    const code = o.code || langCode(lang); u.lang = code; const v = pickVoice(code); if (v) u.voice = v;
+    const code = o.code || langCode(lang);
+    const u = new SpeechSynthesisUtterance(spokenText(text, code.slice(0, 2))); u.lang = code; const v = pickVoice(code); if (v) u.voice = v;
     u.rate = 0.92; u.pitch = o.pitch || 1;
     speaking = true;
     const done = () => { speaking = false; resolve(); };

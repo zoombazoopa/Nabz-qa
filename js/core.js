@@ -1,5 +1,5 @@
 // Pure logic for Nabz. Imports only from data.js. No DOM, no network, no storage.
-import {
+import { HI_SPOKEN,
   LANGS, RED_FLAG_SEEDS, NEGATORS, UNSURE_MARKERS, CLAUSE_WORDS, FILLER_WORDS, STR, LANG_MARKERS, SCRIPT_LANG,
   YES_WORDS, NO_WORDS, DONT_KNOW, NOT_UNDERSTOOD, DIAGNOSIS_REQUESTS, WHY_WORDS, HOW_WORDS, KNOWN_MEDICINES,
 } from './data.js';
@@ -751,4 +751,10 @@ export function patientReduce(state, ev, ctx) {
     default: break;
   }
   return { state: st, effects: fx };
+}
+
+// ---- Spoken text: Hindi voices read Devanagari far better than Roman Hindi. Screen text is unchanged. ----
+export function spokenText(text, lang) {
+  if (lang !== 'hi' || !text) return text;
+  return String(text).replace(/[A-Za-z]+/g, w => HI_SPOKEN[w.toLowerCase()] || w);
 }

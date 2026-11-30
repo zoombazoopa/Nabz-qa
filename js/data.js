@@ -223,3 +223,26 @@ export const DEMO_SCRIPTS = [
     utterances: ['Mere papa ko seene mein dard hai, aur saans phool rahi hai.', 'Haan, bahut.', 'Haan, sahi hai.'],
     llm: { complaints: ['seene mein dard', 'saans phoolna'], answered: [], questions: [{ text: 'Kya pasina aa raha hai?' }] } },
 ];
+
+// ---- Spoken Hindi: the screen shows Roman Hindi, but Hindi voices are trained on Devanagari and mispronounce Roman.
+// spokenText() (core.js) swaps known words before speaking; unknown words (medicine names, English) and numbers stay as is. ----
+export const HI_SPOKEN = {
+  aap: 'आप', aapka: 'आपका', aapko: 'आपको', aapne: 'आपने', aasaan: 'आसान', aata: 'आता', aaya: 'आया', aaye: 'आए', aaiye: 'आइए', abhi: 'अभी',
+  agar: 'अगर', allergy: 'एलर्जी', apna: 'अपना', apni: 'अपनी', aur: 'और', baad: 'बाद', baar: 'बार', baat: 'बात', badan: 'बदन', badhta: 'बढ़ता',
+  bahar: 'बाहर', bahut: 'बहुत', bataiye: 'बताइए', bataya: 'बताया', batayenge: 'बताएँगे', batayiye: 'बताइए', bhasha: 'भाषा', bhejein: 'भेजें', bhejiye: 'भेजिए',
+  bimari: 'बीमारी', bol: 'बोल', boliye: 'बोलिए', bolna: 'बोलना', bp: 'बीपी', brufen: 'ब्रुफ़ेन', bukhar: 'बुखार', bukhaar: 'बुखार', chalti: 'चलती', chakkar: 'चक्कर',
+  dard: 'दर्द', data: 'डेटा', dawai: 'दवाई', dawa: 'दवा', di: 'दी', dikha: 'दिखा', din: 'दिन', diya: 'दिया', do: 'दो', doctor: 'डॉक्टर', dukhta: 'दुखता',
+  ek: 'एक', gaya: 'गया', gaye: 'गए', goli: 'गोली', gym: 'जिम', haal: 'हाल', haan: 'हाँ', haath: 'हाथ', hai: 'है', hain: 'हैं', hamesha: 'हमेशा', hata: 'हटा',
+  ho: 'हो', hoon: 'हूँ', hota: 'होता', hoti: 'होती', hui: 'हुई', hua: 'हुआ', ja: 'जा', jaa: 'जा', jaata: 'जाता', jalan: 'जलन', kab: 'कब', kabhi: 'कभी', kaha: 'कहा',
+  kahan: 'कहाँ', kahin: 'कहीं', kal: 'कल', kar: 'कर', karein: 'करें', kaunsi: 'कौनसी', ke: 'के', khaane: 'खाने', khana: 'खाना', khane: 'खाने', khansi: 'खाँसी',
+  khayi: 'खाई', khoon: 'ख़ून', khujli: 'खुजली', ki: 'की', kijiye: 'कीजिए', kisi: 'किसी', kitne: 'कितने', kiya: 'किया', ko: 'को', koi: 'कोई', kya: 'क्या',
+  kyun: 'क्यों', kyon: 'क्यों', laal: 'लाल', lagataar: 'लगातार', lagta: 'लगता', lagti: 'लगती', li: 'ली', liye: 'लिए', likha: 'लिखा', likhiye: 'लिखिए',
+  maaf: 'माफ़', main: 'मैं', mein: 'में', mera: 'मेरा', mere: 'मेरे', meri: 'मेरी', minute: 'मिनट', mujhe: 'मुझे', mummy: 'मम्मी', na: 'न', naabhi: 'नाभि',
+  nahi: 'नहीं', nahin: 'नहीं', ne: 'ने', note: 'नोट', number: 'नंबर', paas: 'पास', padhkar: 'पढ़कर', painkiller: 'पेनकिलर', papa: 'पापा', parcha: 'पर्चा',
+  parivaar: 'परिवार', pata: 'पता', patient: 'पेशेंट', pet: 'पेट', phir: 'फिर', phone: 'फ़ोन', phool: 'फूल', poochhiye: 'पूछिए', poochiye: 'पूछिए', potty: 'पॉटी',
+  raat: 'रात', rahe: 'रहे', raha: 'रहा', rahi: 'रही', rakh: 'रख', rash: 'रैश', rehta: 'रहता', sa: 'सा', saans: 'साँस', sab: 'सब', safar: 'सफ़र', sahi: 'सही',
+  sakta: 'सकता', sakti: 'सकती', sawal: 'सवाल', se: 'से', seene: 'सीने', shabdon: 'शब्दों', submit: 'सबमिट', sugar: 'शुगर', suniye: 'सुनिए', takleef: 'तकलीफ़',
+  teen: 'तीन', tha: 'था', thand: 'ठंड', the: 'थे', thi: 'थी', thoda: 'थोड़ा', toh: 'तो', token: 'टोकन', ulti: 'उल्टी', unhe: 'उन्हें', unki: 'उनकी', unko: 'उनको',
+  upar: 'ऊपर', utaarne: 'उतारने', utre: 'उतरे', wapas: 'वापस', ya: 'या', yahan: 'यहाँ', yeh: 'यह',
+  hindi: 'हिंदी', marathi: 'मराठी', telugu: 'तेलुगु', bengali: 'बंगाली', english: 'इंग्लिश',
+};

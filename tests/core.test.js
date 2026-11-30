@@ -537,5 +537,21 @@ test('detected language from Wispr drives mismatch prompt', () => {
   const r3 = run(startEv.concat([{ type: 'UTTERANCE', text: 'mujhe bukhar hai', detectedLang: 'en' }])); eq(r3.st.step, 'thinking');
 });
 
+
+// ---------- SPOKEN HINDI (Roman on screen, Devanagari to the voice) ----------
+test('spoken hi: prompt becomes Devanagari', () => eq(spokenText('Kaunsi bhasha?', 'hi'), 'कौनसी भाषा?'));
+test('spoken hi: question with subject', () => eq(spokenText('Aapko thand lagti hai?', 'hi'), 'आपको ठंड लगती है?'));
+test('spoken hi: numbers and unknown words kept', () => eq(spokenText('Paracetamol 650, din mein teen baar', 'hi'), 'Paracetamol 650, दिन में तीन बार'));
+test('spoken hi: case-insensitive, punctuation kept', () => eq(spokenText('Haan, sahi hai.', 'hi'), 'हाँ, सही है.'));
+test('spoken: other languages unchanged', () => eq(spokenText('Which language?', 'en'), 'Which language?'));
+test('spoken hi: every Hindi UI string fully converted', () => {
+  Object.entries(STR.hi).forEach(([k, v]) => { const left = spokenText(v.replace(/\{\w+\}/g, ''), 'hi').match(/[A-Za-z]+/g); ok(!left, k + ' left Roman: ' + left); });
+});
+test('spoken hi: every Hindi bank question fully converted', () => {
+  BANK_SEED.forEach(q => [q.text.hi, (q.simple || {}).hi].filter(Boolean).forEach(t => {
+    const left = spokenText(t.replace('{S}', 'Aapko'), 'hi').match(/[A-Za-z]+/g); ok(!left, q.id + ' left Roman: ' + left);
+  }));
+});
+
 print('PASS ' + __pass + '  FAIL ' + __fail);
 if (__fail) throw new Error('tests failed');
