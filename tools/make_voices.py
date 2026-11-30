@@ -40,6 +40,15 @@ def call(method, path, k, body=None, raw=False):
         raise RuntimeError(f"{e.code} {e.read().decode(errors='replace')[:300]}") from None
 
 
+def credits_note(k):
+    """Credits left, if the key may read the subscription (a restricted key may not; that's fine)."""
+    try:
+        sub = call("GET", "/v1/user/subscription", k)
+        return f"credits used {sub.get('character_count')} of {sub.get('character_limit')}"
+    except RuntimeError:
+        return "credit balance not visible to this key (fine)"
+
+
 def manifest_lines():
     """Bundle data.js + core.js + tools/voice-manifest.js (imports/exports stripped) and run it in JavaScriptCore."""
     src = ""
@@ -84,15 +93,12 @@ def main():
         for v in call("GET", "/v1/voices", k)["voices"]:
             lab = v.get("labels") or {}
             print(v["voice_id"], "|", v["name"], "|", v.get("category"), "|", lab.get("accent", ""), lab.get("gender", ""), lab.get("language", ""))
-        sub = call("GET", "/v1/user/subscription", k)
-        print(f"\nCredits used {sub.get('character_count')} of {sub.get('character_limit')}")
+        print("\n" + credits_note(k))
         return
     if not a.voice:
         sys.exit("Pick a voice: run --list, then pass --voice <voice_id>.")
 
-    sub = call("GET", "/v1/user/subscription", k)
-    left = (sub.get("character_limit") or 0) - (sub.get("character_count") or 0)
-    print(f"{len(lines)} clips, {chars} characters; {left} credits left")
+    print(f"{len(lines)} clips, {chars} characters; {credits_note(k)}")
 
     out_dir = ROOT / "voice"
     man_path = out_dir / "manifest.json"
