@@ -306,7 +306,7 @@ function tabQueue(rerender) {
     h('button', { class: 'small', onclick: () => navigator.clipboard && navigator.clipboard.writeText(link) }, 'Copy'),
     h('div', { class: 'muted' }, 'Anyone opening this link sees only the patient screen. Data stays in this browser.')),
   h('h2', {}, 'Queue (token order)'), q.length ? null : h('p', { class: 'muted' }, 'No submitted patients yet.')];
-  q.forEach(i => list.push(h('div', { class: 'q qrow' + (i.id === selected ? ' sel' : '') }, h('span', { class: 'qwho' }, h('span', { class: 'tk' }, 'Token'), h('span', { class: 'led' }, i.token), ' ', i.flagged ? h('span', { class: 'badge flag' }, 'RED FLAG') : null, i.seen ? h('span', { class: 'muted' }, ' seen') : null),
+  q.forEach(i => list.push(h('div', { class: 'q qrow' + (i.id === selected ? ' sel' : '') }, h('span', { class: 'qwho' }, h('span', { class: 'led', title: 'Token ' + i.token, 'aria-label': 'Token ' + i.token }, i.token), ' ', i.flagged ? h('span', { class: 'badge flag' }, 'Red flag') : null, i.seen ? h('span', { class: 'muted' }, ' seen') : null),
     h('span', { class: 'row' }, h('button', { class: 'small', onclick: () => { selected = i.id; rerender(); } }, 'Open'),
       h('button', { class: 'small', onclick: () => { const p = db.patients.find(x => x.id === i.id); p.seen = !p.seen; saveDb(); rerender(); } }, 'Mark seen')))));
   const head = out.splice(1);
@@ -384,7 +384,7 @@ function nurseBody(rerender) {
   const alerts = buildNurseAlerts(db.patients, db.nurseLog), labels = { see_earlier: 'See earlier', keep_in_queue: 'Keep in queue', send_to_emergency: 'Send to emergency' };
   const out = [h('h2', {}, 'Nurse alerts')];
   if (!alerts.length) out.push(h('p', { class: 'muted' }, 'No open alerts.'));
-  alerts.forEach(a => out.push(h('div', { class: 'card alert' }, h('h3', {}, 'Token ', h('span', { class: 'led' }, a.token), ' ', h('span', { class: 'badge flag' }, 'RED FLAG')),
+  alerts.forEach(a => out.push(h('div', { class: 'card alert' }, h('h3', {}, 'Token ', h('span', { class: 'led' }, a.token), ' ', h('span', { class: 'badge flag' }, 'Red flag')),
     h('p', {}, 'Patient said: "' + a.quote + '"'), h('p', { class: 'muted' }, a.consistencyNote),
     h('div', { class: 'row' }, a.actions.map(ac => h('button', { class: ac === 'send_to_emergency' ? 'danger' : '', onclick: () => { db.nurseLog = recordNurseAction(db.nurseLog, { patientId: a.patientId, token: a.token, action: ac, at: Date.now() }); saveDb(); rerender(); } }, labels[ac]))))));
   const words = h('input', { placeholder: 'Words the patient said that should have been flagged' });

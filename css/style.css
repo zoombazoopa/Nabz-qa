@@ -125,7 +125,7 @@ p.badge{display:block;width:fit-content}
 .nabz-say.small:empty{display:none}
 .patient .card input{font-size:1.35rem;min-height:56px}
 .patient .card{border-radius:4px}
-.queue .q{flex-wrap:wrap;gap:.3em .4em}
+.queue .q{flex-wrap:nowrap;gap:.3em .4em}
 .queue .q .row{flex-wrap:nowrap;gap:.3em}
 .queue .q button.small{padding:.15em .5em;font-size:.8125rem}
 .qwho{flex:1 1 auto;flex-wrap:nowrap}
@@ -133,3 +133,4 @@ p.badge{display:block;width:fit-content}
 .card>button.primary{margin-top:.9em}
 .live:empty{border-left-color:transparent;min-height:1.2em}
 @media (max-width:820px){.topbar{flex-wrap:nowrap;overflow-x:auto;padding:0 .5em}.topbar a,.topbar .wordmark{white-space:nowrap}.topbar a{padding:.7em .7em}}
+.queue .q button{white-space:nowrap}
