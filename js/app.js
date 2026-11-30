@@ -286,14 +286,8 @@ function patientView() {
     mount(h('div', { class: 'patient step-' + step }, h('header', { class: 'phead' }, brand(), st.token && !done ? led(st.token, 'md') : null),
       h('main', { class: 'pbody' }, h('div', { class: 'nabz-say', lang: langCode(L()) }, lastSay || '...'), el.pulse, el.status, el.live,
         noVoiceLang ? h('div', { class: 'muted novoice' }, STR.en.noVoice, noVoiceLang === 'en' ? null : [h('br'), h('span', { lang: langCode(L()) }, T.noVoice)]) : null,
-        tokenBoard, ...body, post), keyNotes()));
+        tokenBoard, ...body, post)));
     el.status.textContent = status; syncPulse();
-  }
-  function keyNotes() {
-    const k = getSettings(), n = [];
-    if (!k.wisprKey) n.push('Wispr key not set: using browser speech');
-    if (!k.llmKey) n.push('AI key not set: using keyword matching');
-    return h('footer', { class: 'muted keynote' }, n.map(t => h('div', {}, t)));
   }
   function setStatus(s) { status = s; el.status.textContent = s; syncPulse(); }
 
