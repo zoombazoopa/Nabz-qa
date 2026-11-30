@@ -5,6 +5,7 @@ import {
   parseDoctorQuestion, addQuestionToBank, confirmQuestion, approveProposed, rejectProposed,
   buildDoctorQueue, buildSummary, markLineIncorrect, buildNurseAlerts, recordNurseAction,
   proposeMissedRedFlag, approveRedFlagProposal, addRedFlagPhrase, questionText, extractMedicines,
+  allocateToken, downsampleBuffer, encodeWav, bytesToBase64, buildWisprRequest, parseWisprResponse,
 } from './core.js';
 import { LANGS, STR, RED_FLAG_SEEDS, BANK_SEED, DEMO_SCRIPTS } from './data.js';
 
@@ -16,7 +17,15 @@ function loadDb() {
   return { patients: [], bank: clone(BANK_SEED), phrases: clone(RED_FLAG_SEEDS), nurseLog: [], rx: {}, proposals: [], tokenCounter: 0 };
 }
 let db = loadDb();
-const saveDb = () => localStorage.setItem(DBK, JSON.stringify(db));
+const saveDb = () => { // never let a stale copy lower the token counter
+  try { const old = JSON.parse(localStorage.getItem(DBK)); if (old && old.tokenCounter > (db.tokenCounter || 0)) db.tokenCounter = old.tokenCounter; } catch (e) { /* ignore */ }
+  localStorage.setItem(DBK, JSON.stringify(db));
+};
+// The ONE place a token number is handed out: persisted counter, re-read from storage first so reloads and other tabs never repeat a number.
+function nextToken() {
+  try { const o = JSON.parse(localStorage.getItem(DBK)); if (o && o.tokenCounter > (db.tokenCounter || 0)) db.tokenCounter = o.tokenCounter; } catch (e) { /* keep ours */ }
+  const n = allocateToken(db); saveDb(); return n;
+}
 const getSettings = () => { try { return JSON.parse(localStorage.getItem(SETK)) || {}; } catch (e) { return {}; } };
 const setSettings = s => localStorage.setItem(SETK, JSON.stringify(s));
 
@@ -35,11 +44,12 @@ const mount = (...n) => { root.replaceChildren(...n); };
 
 // ------------------------------------------------------------------ speech output
 const langCode = l => (LANGS.find(x => x.code === l) || LANGS[4]).speech;
-let speaking = false, interrupted = false, micStream = null, analyser = null, audioCtx = null;
+let speaking = false;
 function pickVoice(code) {
   const vs = speechSynthesis.getVoices();
   return vs.find(v => v.lang === code) || vs.find(v => v.lang.replace('_', '-').startsWith(code.slice(0, 2)));
 }
+// While Nabz speaks the mic is off. The patient taps "Bolna hai" to cut it short (see patientView).
 function speak(text, lang, o) {
   o = o || {};
   return new Promise(resolve => {
@@ -48,36 +58,17 @@ function speak(text, lang, o) {
     const u = new SpeechSynthesisUtterance(text);
     const code = o.code || langCode(lang); u.lang = code; const v = pickVoice(code); if (v) u.voice = v;
     u.rate = 0.92; u.pitch = o.pitch || 1;
-    speaking = true; interrupted = false;
-    let mon = null, loud = 0;
-    if (analyser && !o.noBargeIn) { // patient talks over Nabz: stop speaking and listen
-      const buf = new Uint8Array(analyser.fftSize);
-      mon = setInterval(() => {
-        analyser.getByteTimeDomainData(buf);
-        let s = 0; for (const x of buf) s += (x - 128) * (x - 128);
-        loud = Math.sqrt(s / buf.length) > 22 ? loud + 1 : 0;
-        if (loud >= 6) { interrupted = true; speechSynthesis.cancel(); }
-      }, 50);
-    }
-    const done = () => { clearInterval(mon); speaking = false; resolve(); };
+    speaking = true;
+    const done = () => { speaking = false; resolve(); };
     u.onend = done; u.onerror = done;
     speechSynthesis.speak(u);
   });
-}
-async function ensureMic() {
-  if (micStream) return micStream;
-  try {
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const src = audioCtx.createMediaStreamSource(micStream); analyser = audioCtx.createAnalyser(); analyser.fftSize = 1024; src.connect(analyser);
-  } catch (e) { micStream = null; }
-  return micStream;
 }
 
 // ------------------------------------------------------------------ speech input (Wispr Flow -> Web Speech -> typing)
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const stt = { wisprFailures: 0, webSpeechFailures: 0, current: null };
-const sttEngine = () => { const s = getSettings(); return chooseSttEngine({ wisprConfigured: !!(s.wisprEndpoint && s.wisprKey), wisprFailures: stt.wisprFailures, webSpeechAvailable: !!SR, webSpeechFailures: stt.webSpeechFailures }); };
+const sttEngine = () => { const s = getSettings(); return chooseSttEngine({ wisprConfigured: !!s.wisprKey, wisprFailures: stt.wisprFailures, webSpeechAvailable: !!SR, webSpeechFailures: stt.webSpeechFailures }); };
 let liveSink = () => {};
 
 function listenWebSpeech(lang) {
@@ -96,37 +87,51 @@ function listenWebSpeech(lang) {
     try { rec.start(); } catch (e) { fin({ error: String(e) }); }
   });
 }
-async function recordUtterance() { // records until ~1.2s of silence; null on 8s of silence
-  const stream = await ensureMic(); if (!stream) throw new Error('no mic');
-  const mr = new MediaRecorder(stream), chunks = []; mr.ondataavailable = e => chunks.push(e.data);
-  const buf = new Uint8Array(analyser.fftSize); let spoke = false, quiet = 0, ms = 0, cancelled = false;
+// Records the mic as Float32 (ScriptProcessor) until ~1.2 s of silence; { timeout } after 8 s of silence. Mic tracks are released afterwards.
+async function recordUtterance() {
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch (e) { throw new Error('no mic'); }
+  const ac = new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') await ac.resume();
+  const src = ac.createMediaStreamSource(stream), proc = ac.createScriptProcessor(4096, 1, 1), chunks = [];
+  let spoke = false, quiet = 0, ms = 0, cancelled = false, finished = false;
   return new Promise(res => {
-    const tick = setInterval(() => {
-      ms += 100; analyser.getByteTimeDomainData(buf);
-      let s = 0; for (const x of buf) s += (x - 128) * (x - 128);
-      const loud = Math.sqrt(s / buf.length) > 8;
-      if (loud) { spoke = true; quiet = 0; } else quiet += 100;
-      if ((spoke && quiet >= 1200) || (!spoke && ms >= ERROR_POLICY.silenceTimeoutMs) || ms >= ERROR_POLICY.maxRecordMs) { clearInterval(tick); mr.stop(); }
-    }, 100);
-    mr.onstop = () => res(cancelled ? { cancel: true } : spoke ? { blob: new Blob(chunks, { type: mr.mimeType }) } : { timeout: true });
-    stt.current = { cancel: () => { cancelled = true; clearInterval(tick); if (mr.state !== 'inactive') mr.stop(); } };
-    mr.start();
+    const finish = () => {
+      if (finished) return; finished = true;
+      proc.onaudioprocess = null; try { src.disconnect(); proc.disconnect(); } catch (e) { /* */ }
+      stream.getTracks().forEach(t => t.stop()); const rate = ac.sampleRate; ac.close();
+      if (cancelled) return res({ cancel: true });
+      if (!spoke) return res({ timeout: true });
+      const n = chunks.reduce((a, c) => a + c.length, 0), all = new Float32Array(n); let o = 0; chunks.forEach(c => { all.set(c, o); o += c.length; });
+      res({ samples: all, rate });
+    };
+    proc.onaudioprocess = e => {
+      const d = new Float32Array(e.inputBuffer.getChannelData(0)), dur = d.length / ac.sampleRate * 1000;
+      let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
+      const loud = Math.sqrt(sum / d.length) > 0.02;
+      ms += dur; if (loud) { spoke = true; quiet = 0; } else quiet += dur;
+      if (spoke) chunks.push(d);
+      if ((spoke && quiet >= 1200) || (!spoke && ms >= ERROR_POLICY.silenceTimeoutMs) || ms >= ERROR_POLICY.maxRecordMs) finish();
+    };
+    stt.current = { cancel: () => { cancelled = true; finish(); } };
+    src.connect(proc); proc.connect(ac.destination);
   });
 }
-const b64 = blob => new Promise(r => { const f = new FileReader(); f.onload = () => r(String(f.result).split(',')[1]); f.readAsDataURL(blob); });
 async function fetchTimeout(url, init, ms) {
   const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
   try { return await fetch(url, { ...init, signal: c.signal }); } finally { clearTimeout(t); }
 }
-async function wisprTranscribe(blob, lang) {
+// Wispr Flow REST: 16 kHz mono PCM16 WAV, base64, through the nginx proxy. Key comes from Settings.
+async function wisprTranscribe(rec, lang) {
   const s = getSettings(); let tries = 0;
+  const audio = bytesToBase64(encodeWav(downsampleBuffer(rec.samples, rec.rate, 16000), 16000));
+  const req = buildWisprRequest(audio, lang);
   for (;;) {
     try {
-      const r = await fetchTimeout(s.wisprEndpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.wisprKey },
-        body: JSON.stringify({ audio: await b64(blob), mime: blob.type, language: lang }) }, timeoutFor('wispr'));
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const j = await r.json(); const text = j.text || j.transcript || (j.result && j.result.text) || '';
-      return { text, confidence: j.confidence, engine: 'wispr' };
+      const r = await fetchTimeout(req.url, { method: req.method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.wisprKey }, body: JSON.stringify(req.body) }, timeoutFor('wispr'));
+      const p = parseWisprResponse(await r.text());
+      if (p.ok) return { text: p.text, detectedLang: p.detectedLang, engine: 'wispr' };
+      if (r.ok && p.error === 'empty transcript') return { timeout: true };
+      throw new Error(p.error || 'HTTP ' + r.status);
     } catch (e) { if (!shouldRetry('wispr', tries++)) throw e; }
   }
 }
@@ -137,30 +142,23 @@ async function listen(lang) {
   try {
     const rec = await recordUtterance();
     if (rec.timeout || rec.cancel) return rec;
-    liveSink('...'); return await wisprTranscribe(rec.blob, lang);
+    liveSink('...'); return await wisprTranscribe(rec, lang);
   } catch (e) { stt.wisprFailures++; return { error: 'wispr', engine: 'wispr' }; }
 }
 const stopListening = () => { if (stt.current) stt.current.cancel(); };
 
-// ------------------------------------------------------------------ LLM (OpenAI-compatible or Anthropic), key from Settings
+// ------------------------------------------------------------------ LLM (Anthropic Messages API via the /llm/ proxy), key from Settings
 async function callLlm(system, user) {
-  const s = getSettings(); if (!s.llmKey) throw new Error('LLM not configured');
+  const s = getSettings(); if (!s.llmKey) throw new Error('AI key not set');
   let tries = 0;
   for (;;) {
     try {
-      let r, text;
-      if (s.llmProvider === 'anthropic') {
-        r = await fetchTimeout(s.llmEndpoint || 'https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': s.llmKey,
-          'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-          body: JSON.stringify({ model: s.llmModel || 'claude-haiku-4-5', max_tokens: 1024, system, messages: [{ role: 'user', content: user }] }) }, timeoutFor('llm'));
-        if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); text = j.content[0].text;
-      } else {
-        r = await fetchTimeout(s.llmEndpoint || 'https://api.openai.com/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.llmKey },
-          body: JSON.stringify({ model: s.llmModel || 'gpt-4o-mini', temperature: 0, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) }, timeoutFor('llm'));
-        if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); text = j.choices[0].message.content;
-      }
-      return text;
-    } catch (e) { if (!shouldRetry('llm', tries++)) throw e; }
+      const r = await fetchTimeout('/llm/v1/messages', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': s.llmKey,
+        'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+        body: JSON.stringify({ model: s.llmModel || 'claude-haiku-4-5', max_tokens: 1024, system, messages: [{ role: 'user', content: user }] }) }, timeoutFor('llm'));
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json(); return j.content[0].text;
+    } catch (e) { if (!shouldRetry('llm', tries++) || !s.llmKey) throw e; }
   }
 }
 
@@ -181,13 +179,13 @@ function patientView() {
   let st = initPatientState({ id: 'P-' + Math.random().toString(36).slice(2, 8) });
   let lastSay = '', status = '', pendingEv = 0, chain = Promise.resolve(), listenSeq = 0, skipSpeech = false;
   const L = () => st.lang || 'hi';
-  const ctx = () => ({ bank: db.bank, phrases: db.phrases, nextToken: db.tokenCounter + 1 });
+  const ctx = () => ({ bank: db.bank, phrases: db.phrases, allocToken: nextToken });
   const el = { live: h('div', { class: 'live' }), status: h('div', { class: 'status' }) };
   liveSink = t => { el.live.textContent = t; };
 
   function render() {
     const T = STR[L()], step = st.step, body = [];
-    if (step === 'language') LANGS.forEach(l => body.push(h('button', { class: 'big', onclick: () => { ensureMic(); push({ type: 'LANG_CHOSEN', lang: l.code, token: db.tokenCounter + 1 }); } }, l.native + (l.code === 'en' ? '' : ' / ' + l.name))));
+    if (step === 'language') LANGS.forEach(l => body.push(h('button', { class: 'big', onclick: () => { push({ type: 'LANG_CHOSEN', lang: l.code }); } }, l.native + (l.code === 'en' ? '' : ' / ' + l.name))));
     if (step === 'who') { body.push(h('button', { class: 'big', onclick: () => push({ type: 'WHO_CHOSEN', who: 'self' }) }, T.whoSelf)); body.push(h('button', { class: 'big', onclick: () => push({ type: 'WHO_CHOSEN', who: 'family' }) }, T.whoFamily)); }
     if (step === 'questions' || step === 'readback') {
       const y = YNK[L()]; body.push(h('div', { class: 'row' }, y.map(t => h('button', { class: 'big', style: 'flex:1;font-size:1.3rem', onclick: () => push({ type: 'TEXT_ENTERED', text: t }) }, t))));
@@ -199,11 +197,17 @@ function patientView() {
       inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
       body.push(h('div', { class: 'row' }, inp, h('button', { class: 'primary', onclick: go }, T.send)));
     }
-    if (stepListens(st) && !(st.textbox || sttEngine() === 'typing')) body.push(h('button', { class: 'big', onclick: () => { skipSpeech = true; if ('speechSynthesis' in window) speechSynthesis.cancel(); push({ type: 'BARGE_IN' }); } }, '🎤 ' + T.speak));
+    if (stepListens(st) && !(st.textbox || sttEngine() === 'typing')) body.push(h('button', { class: 'big primary speak-btn' + (speaking ? ' pulse' : ''), style: 'font-size:1.8rem;padding:1.1rem', onclick: () => { skipSpeech = true; if ('speechSynthesis' in window) speechSynthesis.cancel(); push({ type: 'BARGE_IN' }); } }, '🎤 ' + T.speak));
     const post = (step === 'done') ? postVisit() : null;
     mount(h('div', { class: 'patient' }, h('div', { class: 'row' }, h('strong', {}, 'Nabz'), st.token ? h('span', { class: 'token' }, '#' + st.token) : null),
-      h('div', { class: 'nabz-say', lang: langCode(L()) }, lastSay || '...'), el.status, el.live, ...body, post));
+      h('div', { class: 'nabz-say', lang: langCode(L()) }, lastSay || '...'), el.status, el.live, ...body, post, keyNotes()));
     el.status.textContent = status;
+  }
+  function keyNotes() {
+    const k = getSettings(), n = [];
+    if (!k.wisprKey) n.push('Wispr key not set: using browser speech');
+    if (!k.llmKey) n.push('AI key not set: using keyword matching');
+    return h('div', { class: 'muted keynote' }, n.map(t => h('div', {}, t)));
   }
   function setStatus(s) { status = s; el.status.textContent = s; }
 
@@ -222,11 +226,11 @@ function patientView() {
       const tl = await callLlm('Translate the prescription into ' + LANGS.find(l => l.code === L()).name + '. Keep every medicine name and every number exactly as written (digits stay digits). Do not add or remove anything. Reply with the translation only.', r.text);
       const c = chooseSpokenPrescription(r.text, tl); spokenText = c.text; if (!c.usedOriginal) code = langCode(L()); else note = ' (original)';
     } catch (e) { /* no LLM: read the original */ }
-    out.textContent = spokenText + note; await speak(spokenText, L(), { code, noBargeIn: true });
+    out.textContent = spokenText + note; await speak(spokenText, L(), { code });
   }
   async function poochiye(r, out, tok) {
     if (!r) return; const T = STR[L()];
-    await speak(T.askMedQ, L(), { noBargeIn: true });
+    await speak(T.askMedQ, L());
     let q = '';
     if (sttEngine() !== 'typing') { const res = await listen(L()); q = (res.text || '').trim(); }
     if (!q) q = (prompt(T.askMedQ) || '').trim();
@@ -234,17 +238,15 @@ function patientView() {
     if (detectRedFlags(q, db.phrases).flagged) { const p = db.patients.find(x => String(x.token) === String(tok)); if (p) { p.flags = (p.flags || []).concat([{ phraseId: 'late', label: 'Red flag (post-visit)', quote: q }]); saveDb(); } }
     const a = answerMedicineQuestion(q, r, L());
     if (a.saveForDoctor.length) { r.patientQuestions = (r.patientQuestions || []).concat(a.saveForDoctor); saveDb(); }
-    out.textContent = a.text; await speak(a.text, L(), { noBargeIn: true });
+    out.textContent = a.text; await speak(a.text, L());
   }
 
   function push(ev) { stopListening(); listenSeq++; pendingEv++; chain = chain.then(() => handle(ev)).catch(console.error).then(() => { pendingEv--; if (!pendingEv) autoListen(); }); }
   async function handle(ev) {
-    const before = st.token;
     const r = patientReduce(st, ev, ctx()); st = r.state;
-    if (st.token && !before) { db.tokenCounter = Math.max(db.tokenCounter, st.token); saveDb(); }
     if (ev.type === 'UTTERANCE' || ev.type === 'TEXT_ENTERED') { el.live.textContent = ev.text || ''; }
     for (const f of r.effects) {
-      if (f.type === 'speak') { lastSay = f.text; render(); if (!(skipSpeech || interrupted)) { setStatus('🔊'); await speak(f.text, L()); } }
+      if (f.type === 'speak') { lastSay = f.text; render(); if (!skipSpeech) { setStatus('🔊'); render(); await speak(f.text, L()); render(); } }
       else if (f.type === 'stop_speaking') { if ('speechSynthesis' in window) speechSynthesis.cancel(); }
       else if (f.type === 'show_textbox') render();
       else if (f.type === 'switch_engine') { if (f.from === 'wispr') stt.wisprFailures = Math.max(stt.wisprFailures, ERROR_POLICY.wisprMaxFailures); }
@@ -270,7 +272,7 @@ function patientView() {
     if (r.typing) { render(); return; }
     if (r.timeout) push({ type: 'TIMEOUT' });
     else if (r.error) { push({ type: 'STT_FAILED', engine: r.engine || sttEngine() }); }
-    else push({ type: 'UTTERANCE', text: r.text, confidence: r.confidence, engine: r.engine, at: Date.now() });
+    else push({ type: 'UTTERANCE', text: r.text, confidence: r.confidence, engine: r.engine, detectedLang: r.detectedLang, at: Date.now() });
   }
   render(); push({ type: 'START' });
 }
@@ -354,15 +356,14 @@ function tabFlags(rerender) {
   if (!db.proposals.length) out.push(h('p', { class: 'muted' }, 'None.'));
   return out;
 }
-function tabSettings() {
-  const s = getSettings(), f = {};
+function tabSettings(rerender) {
+  const s = getSettings(), f = {}, msg = h('p', {});
   const field = (k, label, ph, type) => [h('label', {}, label), (f[k] = h('input', { value: s[k] || '', placeholder: ph || '', type: type || 'text', autocomplete: 'off' }))];
-  const sel = (f.llmProvider = h('select', {}, h('option', { value: 'openai' }, 'OpenAI-compatible'), h('option', { value: 'anthropic' }, 'Anthropic'))); sel.value = s.llmProvider || 'openai';
-  const msg = h('p', {});
-  return [h('h2', {}, 'Settings'), h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Keys are stored only in this browser (localStorage) and sent only to the endpoints below. Empty = fallback (Web Speech, then typing; bank order without an LLM).'),
-    h('h3', {}, 'Wispr Flow speech-to-text'), field('wisprEndpoint', 'Endpoint URL', 'https://...'), field('wisprKey', 'API key', '', 'password'),
-    h('h3', {}, 'LLM'), h('label', {}, 'Provider'), sel, field('llmEndpoint', 'Endpoint (optional)', 'default for provider'), field('llmModel', 'Model', ''), field('llmKey', 'API key', '', 'password'),
-    h('button', { class: 'primary', onclick: () => { const o = {}; Object.keys(f).forEach(k => { o[k] = f[k].value.trim(); }); setSettings(o); stt.wisprFailures = 0; stt.webSpeechFailures = 0; msg.textContent = 'Saved.'; } }, 'Save'), msg),
+  const stat = (on, offText, onText) => h('p', { class: on ? 'badge ok' : 'badge check' }, on ? onText : offText);
+  return [h('h2', {}, 'Settings'), h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Keys are stored only in this browser (localStorage) and are sent only with the request that needs them. Nabz works fully without any key.'),
+    h('h3', {}, 'Wispr Flow speech-to-text'), stat(!!s.wisprKey, 'Wispr key not set: using browser speech', 'Wispr key set'), field('wisprKey', 'Wispr API key', '', 'password'),
+    h('h3', {}, 'AI model (Claude)'), stat(!!s.llmKey, 'AI key not set: using keyword matching', 'AI key set'), field('llmKey', 'AI API key', '', 'password'), field('llmModel', 'Model', 'claude-haiku-4-5'),
+    h('button', { class: 'primary', onclick: () => { const o = {}; Object.keys(f).forEach(k => { o[k] = f[k].value.trim(); }); setSettings(o); stt.wisprFailures = 0; stt.webSpeechFailures = 0; rerender(); } }, 'Save'), msg),
   h('div', { class: 'card' }, h('h3', {}, 'Data'), h('button', { class: 'danger', onclick: () => { if (confirm('Delete all Nabz data in this browser?')) { localStorage.removeItem(DBK); db = loadDb(); start(); } } }, 'Delete all data'))];
 }
 
@@ -387,26 +388,26 @@ function tabDemo(rerender) {
   const log = h('div', { class: 'card' }), btn = h('button', { class: 'primary' }, 'Play demo (3 patients, aloud)');
   btn.onclick = async () => {
     btn.disabled = true; log.replaceChildren();
-    const ctx0 = () => ({ bank: db.bank, phrases: db.phrases, nextToken: db.tokenCounter + 1 });
+    const ctx0 = () => ({ bank: db.bank, phrases: db.phrases, allocToken: nextToken });
     for (const sc of DEMO_SCRIPTS) {
       let st = initPatientState({ id: 'D-' + Math.random().toString(36).slice(2, 6) }); st.demo = true;
       log.append(h('h3', {}, sc.title));
       const line = (who, t) => log.append(h('div', { class: 'demo-line ' + who }, (who === 'pt' ? 'Patient: ' : 'Nabz: ') + t));
       const run = async ev => {
-        const before = st.token, r = patientReduce(st, ev, ctx0()); st = r.state; if (st.token && !before) db.tokenCounter = st.token;
+        const r = patientReduce(st, ev, ctx0()); st = r.state;
         for (const f of r.effects) {
-          if (f.type === 'speak') { line('nb', f.text); await speak(f.text, st.lang || 'hi', { noBargeIn: true }); }
+          if (f.type === 'speak') { line('nb', f.text); await speak(f.text, st.lang || 'hi'); }
           if (f.type === 'save') { db.patients = db.patients.filter(p => p.id !== st.id).concat([clone(st)]); saveDb(); }
-          if (f.type === 'llm') { const r2 = patientReduce(st, { type: 'LLM_RESULT', raw: JSON.stringify(sc.llm) }, ctx0()); st = r2.state; for (const g of r2.effects) if (g.type === 'speak') { line('nb', g.text); await speak(g.text, st.lang, { noBargeIn: true }); } }
+          if (f.type === 'llm') { const r2 = patientReduce(st, { type: 'LLM_RESULT', raw: JSON.stringify(sc.llm) }, ctx0()); st = r2.state; for (const g of r2.effects) if (g.type === 'speak') { line('nb', g.text); await speak(g.text, st.lang); } }
         }
       };
-      await run({ type: 'START' }); await run({ type: 'LANG_CHOSEN', lang: sc.lang, token: db.tokenCounter + 1 }); await run({ type: 'WHO_CHOSEN', who: sc.who });
-      for (const u of sc.utterances) { line('pt', u); await speak(u, sc.lang, { pitch: 1.35, noBargeIn: true }); await run({ type: 'UTTERANCE', text: u, confidence: 0.9 }); }
+      await run({ type: 'START' }); await run({ type: 'LANG_CHOSEN', lang: sc.lang }); await run({ type: 'WHO_CHOSEN', who: sc.who });
+      for (const u of sc.utterances) { line('pt', u); await speak(u, sc.lang, { pitch: 1.35 }); await run({ type: 'UTTERANCE', text: u, confidence: 0.9 }); }
       await run({ type: 'SUBMIT' });
     }
     btn.disabled = false; saveDb();
   };
-  return [h('h2', {}, 'Demo'), h('p', { class: 'muted' }, 'Plays the fever patient, "Pet mein dard hai, khoon nahi" (no flag) and "Papa ko seene mein dard hai, saans phool rahi hai" (flag). Results appear in Queue and Nurse like real patients.'), btn,
+  return [h('h2', {}, 'Demo'), h('p', { class: 'muted' }, 'Plays the fever patient, the stomach-pain patient ("Khoon nahi aaya": no flag) and a family member ("seene mein dard, saans phool rahi": flag). Results appear in Queue and Nurse like real patients.'), btn,
     h('button', { onclick: () => { db.patients = db.patients.filter(p => !p.demo); saveDb(); rerender(); } }, 'Remove demo patients'), log];
 }
 
